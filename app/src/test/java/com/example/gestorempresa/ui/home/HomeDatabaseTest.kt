@@ -83,6 +83,20 @@ class HomeDatabaseTest {
         assertTrue(first.assignments().first().isEmpty())
     }
 
+    @Test fun createsGloballyDistinctIdsForRecordsAddedOnDifferentDevices() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = HomeDatabase.forCompany(context, 900020).homeDao()
+        val first = dao.addEmployee(EmpleadoEntity(nombre = "Ana", apellidos = "Pérez", dni = "", telefono = "", email = "",
+            oficio = "Limpieza", tipoEmpleado = "COMPLETO", salarioBase = 0.0, lugarResidencia = "", direccionPersonal = ""))
+        val second = dao.addEmployee(EmpleadoEntity(nombre = "Luis", apellidos = "García", dni = "", telefono = "", email = "",
+            oficio = "Cocina", tipoEmpleado = "PARCIAL", salarioBase = 0.0, lugarResidencia = "", direccionPersonal = ""))
+
+        assertTrue(first > 0)
+        assertTrue(second > 0)
+        assertNotEquals(first, second)
+        assertEquals(setOf(first, second), dao.employees().first().map { it.id }.toSet())
+    }
+
     @Test fun savesAttachmentsAndMaterialUsesAndDeletesThemWithTheirOwner() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dao = HomeDatabase.forCompany(context, 900010).homeDao()

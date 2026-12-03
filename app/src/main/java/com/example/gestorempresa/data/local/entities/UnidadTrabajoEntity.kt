@@ -2,8 +2,10 @@ package com.example.gestorempresa.data.local.entities
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
 @Entity(tableName = "unidades_trabajo")
+@Serializable
 data class UnidadTrabajoEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,

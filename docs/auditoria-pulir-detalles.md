@@ -19,7 +19,7 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 
 ### Confirmados mediante código
 
-- `HomeListsContent` construye la base Room con `HomeDatabase.forCompany(...)`. La autenticación y el perfil usan Firebase Auth/Firestore, pero los datos operativos del negocio siguen en almacenamiento local por empresa. Por tanto, entrar en la misma cuenta desde otro móvil no sincroniza automáticamente empleados, servicios ni movimientos económicos. Es una limitación real de arquitectura; requiere diseñar sincronización remota y resolución de conflictos antes de prometer datos compartidos.
+- Antes de esta rama, `HomeListsContent` construía la base Room con `HomeDatabase.forCompany(...)` y no replicaba los datos a la nube. Esta pasada añade sincronización por UID y conserva Room como copia local. La publicación de las reglas revisadas y la prueba de dos dispositivos siguen pendientes.
 - El cálculo de `dueOverview()` recorría todos los adjuntos con caducidad; podía incluir fotos y duplicar documentos que ya aparecían como obligaciones. Se ha añadido el filtro/deduplicación y una prueba unitaria de regresión.
 
 ### Detectados durante la auditoría, pendientes de reproducir manualmente
@@ -27,11 +27,15 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 - La navegación es un estado propio basado en `destination`, `previousDestinations` y `BackHandler`, no un `NavController`. El código conserva el caso editar empleado → detalle y el historial básico; faltan recorridos manuales de todos los flujos anidados y del botón físico.
 - No se ha podido validar la configuración real de Firebase contra el proyecto desplegado ni el acceso de dos dispositivos. El código local confirma Firebase Auth/Firestore para identidad/perfil, pero no la sincronización de Room.
 - Falta comprobar manualmente escritura continua, inserción/borrado intermedio y pegado en Android real/emulador para fecha y Seguridad Social.
+- La resolución automática de una edición concurrente usa la última revisión remota y archiva la versión desplazada. Esa copia está protegida en Firestore, pero todavía no existe una pantalla para verla o restaurarla.
+- Los archivos (fotos/documentos) permanecen locales; los datos de sus entidades principales sí se sincronizan. Compartir archivos requiere almacenamiento de objetos adicional y reglas independientes.
 
 ## Verificación
 
-- La ejecución previa de `:app:testDebugUnitTest` compiló el código y ejecutó 64 pruebas. Pasaron las pruebas nuevas de `DateTimeFieldsTest` (7/7); cinco pruebas Robolectric fallaron al intentar crear `C:\Users\natal\.robolectric-download-lock`, y dos fallaron por expectativas obsoletas que se corrigieron en esta rama.
-- La reejecución posterior no produjo salida ni nuevos informes de Gradle dentro del límite de la sesión. Los cambios añadidos después de esa ejecución (deduplicación y expectativas de prueba) quedan **pendientes de compilación y prueba**.
+- `:app:compileDebugKotlin` y `:app:compileDebugUnitTestKotlin` pasan con el sincronizador.
+- La prueba de serialización `HomeCloudSyncTest` pasa; confirma que `fotoUrl` no se incluye en el payload de empleados.
+- `:app:testDebugUnitTest` compiló y ejecutó 66 pruebas; cinco pruebas Robolectric no pudieron crear `C:\Users\natal\.robolectric-download-lock`. Al redirigir `user.home` a una carpeta escribible, Robolectric arrancó pero fallaron nueve pruebas por la ruta de base de datos de prueba (incluye la prueba nueva de IDs); ese resultado no es una validación fiable de esas pruebas Android.
+- `git diff --check` pasó antes de la implementación de sincronización; se volverá a ejecutar para la entrega final.
 - `git diff --check` pasó en la última comprobación.
 - No se ha modificado esquema ni se ha eliminado la base de datos. No se requieren migraciones para estos cambios.
 
@@ -44,13 +48,27 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 - `app/src/test/java/com/example/gestorempresa/ui/advanced/AdvancedFeaturesTest.kt`
 - `app/src/test/java/com/example/gestorempresa/ui/home/ModuleCatalogTest.kt`
 - `app/src/test/java/com/example/gestorempresa/ui/settings/SettingsViewModelTest.kt`
+- `app/src/main/java/com/example/gestorempresa/data/local/HomeCloudSync.kt`
+- `app/src/main/java/com/example/gestorempresa/data/local/HomeDatabase.kt`
+- `app/src/main/java/com/example/gestorempresa/ui/home/HomeListsContent.kt`
+- `app/src/main/java/com/example/gestorempresa/data/local/entities/EmpleadoEntity.kt`
+- `app/src/main/java/com/example/gestorempresa/data/local/entities/SubcontratadoEntity.kt`
+- `firestore.rules`
+- `app/src/test/java/com/example/gestorempresa/data/local/HomeCloudSyncTest.kt`
+- `docs/SINCRONIZACION_MULTIDISPOSITIVO.md`
 
 Los cambios preexistentes en `.idea/` y configuración de Gradle se conservaron y no forman parte de esta auditoría.
+
+## Pendiente antes de activar la sincronización en Firebase
+
+- Publicar las reglas de `firestore.rules` en el proyecto Firebase. Hasta entonces, Firestore rechazará las nuevas colecciones y la interfaz indicará sincronización pendiente.
+- Probar el flujo entre dos dispositivos con la misma cuenta; las pruebas locales solo han comprobado compilación y serialización, no tráfico real de Firestore.
+- Ejecutar correctamente las pruebas Robolectric en un entorno con caché/almacenamiento de usuario accesible.
 
 ## Pendiente antes de cerrar Fase 1
 
 - Volver a ejecutar la suite con el archivo de bloqueo Robolectric accesible y confirmar los cambios recientes.
 - Completar la revisión de validaciones compartidas y probar teléfono internacional en formularios de empleado, subcontratado, proveedor y cliente.
 - Recorrer navegación atrás/Inicio desde listados, detalle, edición, documentos, ubicación y formularios relacionados.
-- Comprobar persistencia de la sesión y perfil; separar claramente la autenticación sincronizada de los datos operativos locales.
+- Comprobar persistencia de la sesión y perfil; la autenticación/perfil usan Firebase y los datos operativos ya tienen sincronizador, pero falta comprobar la infraestructura remota activa.
 - Continuar después con Fases 2–7 del documento de requisitos; aún no se han implementado ni auditado completamente.

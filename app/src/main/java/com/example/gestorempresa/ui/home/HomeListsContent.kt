@@ -13,6 +13,8 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.gestorempresa.data.local.HomeDatabase
+import com.example.gestorempresa.data.local.HomeCloudSync
+import com.example.gestorempresa.data.local.HomeSyncStatus
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.ui.advanced.AdvancedDetailFooter
 import com.example.gestorempresa.ui.advanced.AdvancedDetailHeader
@@ -43,7 +45,15 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
     }
     DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-    val dao = remember(companyId) { HomeDatabase.forCompany(context, companyId).homeDao() }
+    val homeDatabase = remember(companyId) { HomeDatabase.forCompany(context, companyId) }
+    val dao = remember(homeDatabase) { homeDatabase.homeDao() }
+    val syncUid = session.empresa.remoteId?.takeIf { it == session.usuario.firebaseUid }
+    val cloudSync = remember(companyId, syncUid) { syncUid?.let { HomeCloudSync(context, it) } }
+    val syncStatus by cloudSync?.status?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(HomeSyncStatus.SYNCED) }
+    LaunchedEffect(companyId, syncUid) {
+        cloudSync?.run(homeDatabase)
+    }
     // Fotos y documentos de la empresa (funciones avanzadas).
     val storage = remember(companyId) { AttachmentStorage(context, companyId) }
     LaunchedEffect(Unit) { AttachmentStorage.cleanTemporaryFiles(context) }
@@ -158,6 +168,14 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         ) {
             Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column {
+                    if (syncStatus == HomeSyncStatus.PENDING && syncUid != null) {
+                        Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+                            Text("Cambios guardados en este móvil; la sincronización está pendiente.",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     if (showMenu) {
                         BarraSuperior(
                             titulo = homeMenuTitle(destination),
