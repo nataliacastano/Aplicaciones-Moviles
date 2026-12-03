@@ -34,7 +34,7 @@ class ModuleCatalogTest {
     @Test fun summarySeparatesUpcomingExpiredAndResolvedRecords() {
         val state = HomeWorkspaceState(loading = false, obligations = listOf(
             HomeObligation(1, "MEDICO", "Revisión", "EMPLEADO", 1, "2026-10-24"),
-            HomeObligation(2, "CURSO", "PRL", "EMPLEADO", 1, "2026-11-10"),
+            HomeObligation(2, "CURSO", "PRL", "EMPLEADO", 1, "2026-11-08"),
             HomeObligation(3, "CURSO", "Futuro", "EMPLEADO", 1, "2028-01-01"),
             HomeObligation(4, "DOCUMENTO", "Contrato", "EMPLEADO", 1),
             HomeObligation(5, "MEDICO", "Archivado", "EMPLEADO", 1, "2026-01-01", true)),

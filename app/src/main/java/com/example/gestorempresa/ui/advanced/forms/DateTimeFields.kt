@@ -8,8 +8,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import java.time.Instant
@@ -77,16 +79,17 @@ fun timeRangeError(start: String, end: String): String? {
 // ---------------------------------------------------------------------------------------------
 
 /** Muestra los guiones o los dos puntos sin que formen parte del texto que escribe el usuario. */
-private class SeparatorTransformation(private val positions: Set<Int>, private val separator: Char) : VisualTransformation {
+internal class SeparatorTransformation(private val positions: Set<Int>, private val separator: Char) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
-        val out = buildString { raw.forEachIndexed { i, c -> if (i in positions) append(separator); append(c) } }
+        val activePositions = positions.filter { it < raw.length }.toSet()
+        val out = buildString { raw.forEachIndexed { i, c -> if (i in activePositions) append(separator); append(c) } }
         val mapping = object : OffsetMapping {
             // Cada separador se dibuja delante del carácter que ocupa su posición.
-            override fun originalToTransformed(offset: Int) = offset + positions.count { it < offset }
+            override fun originalToTransformed(offset: Int) = offset + activePositions.count { it <= offset }
             override fun transformedToOriginal(offset: Int): Int {
                 var original = offset
-                positions.sorted().forEachIndexed { index, p -> if (offset > p + index) original-- }
+                activePositions.sorted().forEachIndexed { index, p -> if (offset > p + index) original-- }
                 return original.coerceIn(0, raw.length)
             }
         }
@@ -108,12 +111,22 @@ fun DateField(label: String, value: String, onValueChange: (String) -> Unit, mod
     required: Boolean = false, enabled: Boolean = true, showErrors: Boolean = false,
     min: LocalDate? = null, max: LocalDate? = null) {
     var picking by remember { mutableStateOf(false) }
+    var fieldValue by remember { mutableStateOf(TextFieldValue(value.filter(Char::isDigit))) }
+    LaunchedEffect(value) {
+        val digits = value.filter(Char::isDigit)
+        if (fieldValue.text != digits) fieldValue = TextFieldValue(digits, TextRange(digits.length))
+    }
     val error = dateError(value, required, min, max)
     // Mientras escribe solo se marca el error cuando la fecha ya está completa, para no molestar.
     val visibleError = error?.takeIf { showErrors || value.length >= 10 }
     OutlinedTextField(
-        value = value.filter(Char::isDigit),
-        onValueChange = { onValueChange(formatDateInput(it)) },
+        value = fieldValue,
+        onValueChange = { next ->
+            val digits = next.text.filter(Char::isDigit).take(8)
+            fun mapped(offset: Int) = next.text.take(offset.coerceIn(0, next.text.length)).count(Char::isDigit).coerceAtMost(digits.length)
+            fieldValue = TextFieldValue(digits, TextRange(mapped(next.selection.start), mapped(next.selection.end)))
+            onValueChange(formatDateInput(digits))
+        },
         label = { Text(label + if (required) " *" else " (opcional)") },
         placeholder = { Text("AAAA-MM-DD") },
         singleLine = true, enabled = enabled, isError = visibleError != null,
@@ -146,11 +159,21 @@ fun DateField(label: String, value: String, onValueChange: (String) -> Unit, mod
 fun TimeField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier,
     required: Boolean = false, enabled: Boolean = true, showErrors: Boolean = false, extraError: String? = null) {
     var picking by remember { mutableStateOf(false) }
+    var fieldValue by remember { mutableStateOf(TextFieldValue(value.filter(Char::isDigit))) }
+    LaunchedEffect(value) {
+        val digits = value.filter(Char::isDigit)
+        if (fieldValue.text != digits) fieldValue = TextFieldValue(digits, TextRange(digits.length))
+    }
     val error = timeError(value, required) ?: extraError
     val visibleError = error?.takeIf { showErrors || value.length >= 5 || extraError != null }
     OutlinedTextField(
-        value = value.filter(Char::isDigit),
-        onValueChange = { onValueChange(formatTimeInput(it)) },
+        value = fieldValue,
+        onValueChange = { next ->
+            val digits = next.text.filter(Char::isDigit).take(4)
+            fun mapped(offset: Int) = next.text.take(offset.coerceIn(0, next.text.length)).count(Char::isDigit).coerceAtMost(digits.length)
+            fieldValue = TextFieldValue(digits, TextRange(mapped(next.selection.start), mapped(next.selection.end)))
+            onValueChange(formatTimeInput(digits))
+        },
         label = { Text(label + if (required) " *" else "") },
         placeholder = { Text("HH:mm") },
         singleLine = true, enabled = enabled, isError = visibleError != null,
