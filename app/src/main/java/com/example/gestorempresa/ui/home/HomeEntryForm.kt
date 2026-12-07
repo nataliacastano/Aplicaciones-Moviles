@@ -30,6 +30,7 @@ import com.example.gestorempresa.domain.phone.InternationalPhones
 import com.example.gestorempresa.ui.advanced.forms.DateField
 import com.example.gestorempresa.ui.advanced.forms.SeparatorTransformation
 import com.example.gestorempresa.ui.advanced.forms.parseDate
+import com.example.gestorempresa.ui.advanced.map.AddressAutocompleteField
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -80,6 +81,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         var email by rememberSaveable { mutableStateOf(editingEmployee?.email.orEmpty()) }
         var client by rememberSaveable { mutableStateOf("") }
         var location by rememberSaveable { mutableStateOf("") }
+        var locationLatitude by rememberSaveable { mutableStateOf<Double?>(null) }
+        var locationLongitude by rememberSaveable { mutableStateOf<Double?>(null) }
         var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
         var endDate by rememberSaveable { mutableStateOf("") }
         var amount by rememberSaveable { mutableStateOf("") }
@@ -157,7 +160,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                     supportingText = { if (socialSecurity.length != 12) Text("Debe contener exactamente 12 dígitos.") },
                     modifier = Modifier.fillMaxWidth())
                 EntryField("Lugar de residencia *", residence, { residence = it }, !saving)
-                EntryField("Dirección personal *", address, { address = it }, !saving)
+                AddressAutocompleteField(address, { address = it }, { suggestion -> address = suggestion.fullAddress },
+                    label = "Dirección personal *", enabled = !saving)
                 Text("Documentación laboral", style = MaterialTheme.typography.titleMedium)
                 Text("Adjunta contratos, certificados o documentación laboral en PDF. Puedes quitar archivos antes de guardar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EntryField("Tipo o descripción del documento", pendingDocumentName, { pendingDocumentName = it }, !saving)
@@ -175,7 +179,16 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 Text(if (type == "SERVICIO") "Servicio: actividad o trabajo concreto que realiza la empresa, como limpiar una peluquería cada semana." else "Proyecto: conjunto de trabajos relacionados que se desarrollan durante un periodo, como la reforma integral de un local.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
                 if (type == "PROYECTO") EntryField("Cliente (opcional)", client, { client = it }, !saving)
-                EntryField("Ubicación o dirección *", location, { location = it }, !saving)
+                AddressAutocompleteField(location, { typed ->
+                    location = typed
+                    locationLatitude = null
+                    locationLongitude = null
+                }, { suggestion ->
+                    location = suggestion.fullAddress
+                    locationLatitude = suggestion.latitude
+                    locationLongitude = suggestion.longitude
+                }, label = "Ubicación o dirección *", enabled = !saving,
+                    verified = locationLatitude != null && locationLongitude != null)
                 DateEntryField(if (type == "SERVICIO") "Fecha de inicio (AAAA-MM-DD) *" else "Fecha de inicio (AAAA-MM-DD) *", date, { date = it }, !saving, attemptedSave)
                 if (type == "PROYECTO") DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, attemptedSave && endDate.isNotBlank())
             } else {
@@ -243,7 +256,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                             else if (!validDate(date) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < date))) error = "Revisa las fechas; el fin no puede ser anterior al inicio."
                             else vm.save({ addProject(UnidadTrabajoEntity(titulo = title.trim(), tipo = type,
                                 clienteNombre = if (type == "PROYECTO") client.trim() else "", direccionUbicacion = location.trim(), fechaInicio = date,
-                                fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null)) }, onBack)
+                                fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
+                                latitud = locationLatitude, longitud = locationLongitude)) }, onBack)
                         }
                         else -> {
                             val p = projectId

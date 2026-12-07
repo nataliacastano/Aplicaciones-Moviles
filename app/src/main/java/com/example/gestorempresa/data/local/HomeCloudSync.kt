@@ -37,6 +37,13 @@ import kotlinx.serialization.json.Json
  */
 enum class HomeSyncStatus { CONNECTING, SYNCED, PENDING }
 
+data class HomeSyncConflict(
+    val id: String,
+    val kind: String,
+    val sourceRecordId: String,
+    val payload: String
+)
+
 class HomeCloudSync(context: Context, private val companyUid: String) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("company_sync_$companyUid", Context.MODE_PRIVATE)
@@ -59,6 +66,8 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
     private val remoteCache = MutableStateFlow<Map<String, RemoteRecord>?>(null)
     private val mutableStatus = MutableStateFlow(HomeSyncStatus.CONNECTING)
     val status = mutableStatus.asStateFlow()
+    private val mutableConflicts = MutableStateFlow<List<HomeSyncConflict>>(emptyList())
+    val pendingConflicts = mutableConflicts.asStateFlow()
 
     @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     suspend fun run(database: HomeDatabase) = coroutineScope {
@@ -81,6 +90,25 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
                 awaitClose { registration.remove() }
             }.collect { remoteCache.value = it }
         }
+        val conflictListener = launch {
+            callbackFlow {
+                val registration = conflicts.addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        Log.w(TAG, "No se pudieron consultar los conflictos", error)
+                    } else if (snapshot != null) {
+                        val pending = snapshot.documents.mapNotNull { document ->
+                            if (document.getBoolean("resolved") == true) return@mapNotNull null
+                            val kind = document.getString("kind") ?: return@mapNotNull null
+                            val source = document.getString("sourceRecordId") ?: return@mapNotNull null
+                            val payload = document.getString("payload") ?: return@mapNotNull null
+                            HomeSyncConflict(document.id, kind, source, payload)
+                        }
+                        trySend(pending)
+                    }
+                }
+                awaitClose { registration.remove() }
+            }.collect { mutableConflicts.value = it }
+        }
         try {
             combine(localChanges, remoteCache.filterNotNull()) { _, remote -> remote }.debounce(350).collect { remote ->
                 try {
@@ -96,7 +124,35 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             }
         } finally {
             remoteListener.cancel()
+            conflictListener.cancel()
         }
+    }
+
+    /** Restaura la copia archivada como nueva revisión compartida y la marca como resuelta. */
+    suspend fun restoreConflict(conflictId: String) {
+        val authenticatedUid = FirebaseAuth.getInstance(firestore.app).currentUser?.uid
+        check(authenticatedUid == companyUid) { "La sesión no corresponde a esta empresa" }
+        val conflictRef = conflicts.document(conflictId)
+        firestore.runTransaction { transaction ->
+            val conflict = transaction.get(conflictRef)
+            check(conflict.exists() && conflict.getBoolean("resolved") != true) { "El conflicto ya está resuelto o no existe" }
+            val recordId = requireNotNull(conflict.getString("sourceRecordId"))
+            val kind = requireNotNull(conflict.getString("kind"))
+            val identity = requireNotNull(conflict.getString("identity"))
+            val payload = requireNotNull(conflict.getString("payload"))
+            val hash = requireNotNull(conflict.getString("hash"))
+            val recordRef = records.document(recordId)
+            val current = transaction.get(recordRef)
+            val nextRevision = (current.getLong("revision") ?: 0L) + 1L
+            transaction.set(recordRef, mapOf(
+                "kind" to kind, "identity" to identity, "payload" to payload,
+                "hash" to hash, "revision" to nextRevision, "deleted" to false,
+                "updatedAt" to FieldValue.serverTimestamp(), "deviceId" to deviceId
+            ))
+            transaction.update(conflictRef, mapOf(
+                "resolved" to true, "resolvedAt" to FieldValue.serverTimestamp()
+            ))
+        }.awaitTask()
     }
 
     private suspend fun synchronize(database: HomeDatabase, remote: Map<String, RemoteRecord>) = mutex.withLock {
@@ -282,7 +338,7 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             if (!transaction.get(ref).exists()) transaction.set(ref, mapOf(
                 "sourceRecordId" to key, "kind" to local.kind, "identity" to local.identity,
                 "payload" to local.payload, "hash" to local.hash, "deviceId" to deviceId,
-                "createdAt" to FieldValue.serverTimestamp()
+                "createdAt" to FieldValue.serverTimestamp(), "resolved" to false
             ))
         }.awaitTask()
     }

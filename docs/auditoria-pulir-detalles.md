@@ -27,7 +27,7 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 - La navegación es un estado propio basado en `destination`, `previousDestinations` y `BackHandler`, no un `NavController`. El código conserva el caso editar empleado → detalle y el historial básico; faltan recorridos manuales de todos los flujos anidados y del botón físico.
 - No se ha podido validar la configuración real de Firebase contra el proyecto desplegado ni el acceso de dos dispositivos. El código local confirma Firebase Auth/Firestore para identidad/perfil, pero no la sincronización de Room.
 - Falta comprobar manualmente escritura continua, inserción/borrado intermedio y pegado en Android real/emulador para fecha y Seguridad Social.
-- La resolución automática de una edición concurrente usa la última revisión remota y archiva la versión desplazada. Esa copia está protegida en Firestore, pero todavía no existe una pantalla para verla o restaurarla.
+- La resolución automática de una edición concurrente usa la última revisión remota y archiva la versión desplazada. Se añadió a Inicio una lista de conflictos pendientes y la opción de restaurar una copia como nueva revisión; depende de publicar las reglas actualizadas de Firestore.
 - Los archivos (fotos/documentos) permanecen locales; los datos de sus entidades principales sí se sincronizan. Compartir archivos requiere almacenamiento de objetos adicional y reglas independientes.
 
 ## Verificación
@@ -37,6 +37,7 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 - `:app:testDebugUnitTest` compiló y ejecutó 66 pruebas; cinco pruebas Robolectric no pudieron crear `C:\Users\natal\.robolectric-download-lock`. Al redirigir `user.home` a una carpeta escribible, Robolectric arrancó pero fallaron nueve pruebas por la ruta de base de datos de prueba (incluye la prueba nueva de IDs); ese resultado no es una validación fiable de esas pruebas Android.
 - `git diff --check` pasó antes de la implementación de sincronización; se volverá a ejecutar para la entrega final.
 - `git diff --check` pasó en la última comprobación.
+- En esta continuación, `:app:compileDebugKotlin` terminó correctamente después de añadir la revisión y restauración de conflictos; la prueba con dos dispositivos y las reglas desplegadas siguen pendientes.
 - No se ha modificado esquema ni se ha eliminado la base de datos. No se requieren migraciones para estos cambios.
 
 ## Archivos de esta pasada
@@ -51,6 +52,7 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 - `app/src/main/java/com/example/gestorempresa/data/local/HomeCloudSync.kt`
 - `app/src/main/java/com/example/gestorempresa/data/local/HomeDatabase.kt`
 - `app/src/main/java/com/example/gestorempresa/ui/home/HomeListsContent.kt`
+- `app/src/main/java/com/example/gestorempresa/ui/navigation/MainScaffold.kt`
 - `app/src/main/java/com/example/gestorempresa/data/local/entities/EmpleadoEntity.kt`
 - `app/src/main/java/com/example/gestorempresa/data/local/entities/SubcontratadoEntity.kt`
 - `firestore.rules`
@@ -58,6 +60,12 @@ Alcance de esta entrega: primera pasada de Fase 1, estabilidad y componentes com
 - `docs/SINCRONIZACION_MULTIDISPOSITIVO.md`
 
 Los cambios preexistentes en `.idea/` y configuración de Gradle se conservaron y no forman parte de esta auditoría.
+
+## Fase 2: avance de direcciones
+
+- Implementado: alta de empleados y alta/edición de servicios y proyectos usan sugerencias reales mediante el proveedor Photon ya integrado. En servicios y proyectos, elegir una sugerencia guarda dirección y coordenadas; editar manualmente la dirección elimina las coordenadas anteriores para evitar una ubicación obsoleta.
+- Implementado: la dirección personal del empleado también admite sugerencias, pero solo se guarda el texto; no se publican coordenadas personales en el mapa laboral.
+- Pendiente: comprobar manualmente selección, error de red y apertura de ubicaciones en Android. El selector de mapa sigue disponible desde la ficha del servicio/proyecto.
 
 ## Pendiente antes de activar la sincronización en Firebase
 

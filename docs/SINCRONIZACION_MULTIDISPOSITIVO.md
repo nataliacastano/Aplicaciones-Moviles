@@ -2,7 +2,7 @@
 
 ## Qué comparte
 
-Los datos operativos se guardan en Room para que la aplicación pueda abrir y editar sin esperar al servidor. Mientras una sesión autenticada está dentro de Inicio, `HomeCloudSync` observa cambios locales y remotos y replica registros en Firestore bajo `companyData/{uid}/records`.
+Los datos operativos se guardan en Room para que la aplicación pueda abrir y editar sin esperar al servidor. Durante toda la sesión autenticada, `HomeCloudSync` observa cambios locales y remotos —también al navegar por Perfil o Ajustes— y replica registros en Firestore bajo `companyData/{uid}/records`.
 
 Se sincronizan empleados, subcontratados, proveedores, materiales, servicios/proyectos, horas, movimientos económicos, tareas, obligaciones, asignaciones y zonas laborales. Las referencias entre registros conservan sus IDs. Las altas nuevas reciben un ID aleatorio positivo para evitar que dos móviles creen accidentalmente el mismo ID secuencial.
 
@@ -10,7 +10,7 @@ La sincronización se limita al mismo UID de Firebase. Las reglas permiten leer 
 
 ## Conflictos y borrados
 
-Cada documento tiene una revisión creciente y las escrituras verifican la revisión que leyeron. Si dos dispositivos editan el mismo registro a la vez, se conserva una copia privada de la versión desplazada en `companyData/{uid}/conflicts` antes de aplicar la revisión compartida. En ese caso prevalece la revisión remota; actualmente la aplicación no tiene una pantalla para consultar/restaurar esas copias.
+Cada documento tiene una revisión creciente y las escrituras verifican la revisión que leyeron. Si dos dispositivos editan el mismo registro a la vez, se conserva una copia privada de la versión desplazada en `companyData/{uid}/conflicts` antes de aplicar la revisión compartida. Inicio muestra los conflictos pendientes y permite restaurar una copia como nueva revisión compartida. La copia queda marcada como resuelta y se conserva como historial.
 
 Los borrados se sincronizan mediante marcas de eliminación sin guardar de nuevo el contenido borrado. Las escrituras que quedan sin conexión permanecen en Room; al reconectar, el observador vuelve a intentar la sincronización. Inicio muestra un aviso cuando la sincronización queda pendiente.
 
@@ -22,9 +22,9 @@ Los datos antiguos de dos móviles que se editaron por separado antes de instala
 
 ## Activación
 
-El proyecto ya usa Firebase Auth y Firestore, pero sus reglas publicadas solo cubren `authProfiles`. Para que la sincronización funcione hay que publicar el `firestore.rules` actualizado de esta rama en el mismo proyecto Firebase. Hasta entonces, el servidor rechazará `companyData` por las reglas actuales y la aplicación conservará los cambios en el dispositivo mostrando que la sincronización está pendiente.
+El proyecto ya usa Firebase Auth y Firestore, pero sus reglas publicadas solo cubren `authProfiles`. Para que la sincronización y la restauración de conflictos funcionen hay que publicar el `firestore.rules` actualizado de esta rama en el mismo proyecto Firebase. Hasta entonces, el servidor rechazará `companyData` por las reglas actuales y la aplicación conservará los cambios en el dispositivo mostrando que la sincronización está pendiente.
 
-Tras publicar las reglas, instala la misma versión de la app en ambos móviles e inicia sesión con la misma cuenta. Al abrir Inicio, los registros existentes del teléfono conectado se suben; el segundo dispositivo los descarga en su base local.
+Tras publicar las reglas, instala la misma versión de la app en ambos móviles e inicia sesión con la misma cuenta. La sincronización empieza al entrar en la aplicación autenticada: los registros existentes del teléfono conectado se suben y el segundo dispositivo los descarga en su base local.
 
 ## Validación pendiente
 
