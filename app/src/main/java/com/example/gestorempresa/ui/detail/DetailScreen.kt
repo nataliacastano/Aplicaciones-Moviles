@@ -18,14 +18,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.gestorempresa.ui.home.CatalogKind
 import com.example.gestorempresa.ui.home.CatalogSelection
+import com.example.gestorempresa.ui.advanced.map.MapAddress
 
 @Composable
 fun DetailScreen(content: DetailContent, onBack: () -> Unit, modifier: Modifier = Modifier,
     actions: @Composable () -> Unit = {}, onOpenRelated: (CatalogSelection) -> Unit = {},
-    header: @Composable () -> Unit = {}, footer: @Composable () -> Unit = {},
+    header: @Composable () -> Unit = {}, footer: @Composable () -> Unit = {}, onOpenAddress: (MapAddress) -> Unit = {},
     listState: LazyListState = rememberLazyListState()) {
     LazyColumn(modifier = modifier.fillMaxSize().testTag("detail-screen"), state = listState, contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -47,7 +50,11 @@ fun DetailScreen(content: DetailContent, onBack: () -> Unit, modifier: Modifier 
                         section.fields.forEach { field ->
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(field.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(field.value, style = MaterialTheme.typography.bodyLarge)
+                                val address = field.address
+                                if (address != null) Text(field.value, style = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline),
+                                    modifier = Modifier.clickable(onClickLabel = "Abrir dirección en el mapa") { onOpenAddress(address) })
+                                else Text(field.value, style = MaterialTheme.typography.bodyLarge)
                                 field.related?.let { related -> TextButton(onClick = { onOpenRelated(related) }) {
                                     Text(when (related.kind) { CatalogKind.MATERIALS -> "Abrir material"; CatalogKind.SUPPLIERS -> "Abrir proveedor"; else -> "Abrir ficha" })
                                 } }

@@ -34,7 +34,8 @@ enum class CampoAuth { NOMBRE, APELLIDOS, EMAIL, PASSWORD, CONFIRMACION, EMPRESA
 enum class ErrorAuth {
     EMAIL_EN_USO, CREDENCIALES_INVALIDAS, BLOQUEO_TEMPORAL, DATOS_INVALIDOS, ALMACENAMIENTO,
     SERVICIO_NO_CONFIGURADO, SIN_CONEXION, SERVICIO_NO_DISPONIBLE, PERFIL_NO_DISPONIBLE,
-    VINCULACION_NECESARIA, DEMASIADAS_SOLICITUDES, PERFIL_SINCRONIZACION_PENDIENTE, COMPLETAR_PERFIL
+    VINCULACION_NECESARIA, DEMASIADAS_SOLICITUDES, PERFIL_SINCRONIZACION_PENDIENTE, COMPLETAR_PERFIL,
+    EMAIL_NO_VERIFICADO, EMAIL_VERIFICACION_NO_ENVIADA, EMAIL_YA_VERIFICADO
 }
 
 sealed interface ResultadoAuth {
@@ -53,6 +54,8 @@ interface AuthRepository {
     val sesion: Flow<SesionUsuario?>
     suspend fun registrar(datos: RegistroUsuario): ResultadoAuth
     suspend fun iniciarSesion(email: String, password: String): ResultadoAuth
+    suspend fun reenviarVerificacion(email: String, password: String): ResultadoAuth =
+        ResultadoAuth.Error(ErrorAuth.SERVICIO_NO_CONFIGURADO)
     suspend fun completarPerfil(datos: DatosCuenta): ResultadoAuth = ResultadoAuth.Error(ErrorAuth.CREDENCIALES_INVALIDAS)
     suspend fun cerrarSesion(): ResultadoAuth
     suspend fun recuperarPassword(email: String): ResultadoAuth

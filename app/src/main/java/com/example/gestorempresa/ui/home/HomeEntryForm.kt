@@ -29,6 +29,7 @@ import com.example.gestorempresa.data.local.entities.*
 import com.example.gestorempresa.domain.phone.InternationalPhones
 import com.example.gestorempresa.ui.advanced.forms.DateField
 import com.example.gestorempresa.ui.advanced.forms.SeparatorTransformation
+import com.example.gestorempresa.ui.advanced.forms.digitOnlyFieldValue
 import com.example.gestorempresa.ui.advanced.forms.parseDate
 import com.example.gestorempresa.ui.advanced.map.AddressAutocompleteField
 import java.math.BigDecimal
@@ -148,16 +149,14 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 EntryField("Correo electrónico *", email, { email = it }, !saving)
                 EntryField("Salario base mensual (€) *", salary, { salary = it }, !saving)
                 OutlinedTextField(value = ssnField, onValueChange = { next ->
-                    val digits = next.text.filter(Char::isDigit).take(12)
-                    fun mapped(offset: Int) = next.text.take(offset.coerceIn(0, next.text.length)).count(Char::isDigit).coerceAtMost(digits.length)
-                    ssnField = TextFieldValue(digits, TextRange(mapped(next.selection.start), mapped(next.selection.end)))
-                    socialSecurity = digits
+                    ssnField = digitOnlyFieldValue(next, 12)
+                    socialSecurity = ssnField.text
                 },
                     label = { Text("Nº de Seguridad Social *") }, placeholder = { Text("0000 0000 0000") }, singleLine = true,
                     enabled = !saving, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     visualTransformation = SeparatorTransformation(setOf(4, 8), ' '),
-                    isError = socialSecurity.length != 12,
-                    supportingText = { if (socialSecurity.length != 12) Text("Debe contener exactamente 12 dígitos.") },
+                    isError = attemptedSave && socialSecurity.length != 12,
+                    supportingText = { if (attemptedSave && socialSecurity.length != 12) Text("Debe contener exactamente 12 dígitos.") },
                     modifier = Modifier.fillMaxWidth())
                 EntryField("Lugar de residencia *", residence, { residence = it }, !saving)
                 AddressAutocompleteField(address, { address = it }, { suggestion -> address = suggestion.fullAddress },
@@ -188,7 +187,13 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                     locationLatitude = suggestion.latitude
                     locationLongitude = suggestion.longitude
                 }, label = "Ubicación o dirección *", enabled = !saving,
-                    verified = locationLatitude != null && locationLongitude != null)
+                    verified = locationLatitude != null && locationLongitude != null, enableMapSelection = true,
+                    selectedPoint = if (locationLatitude != null && locationLongitude != null) locationLatitude!! to locationLongitude!! else null,
+                    onLocationConfirmed = { chosen ->
+                        location = chosen.address
+                        locationLatitude = chosen.latitude
+                        locationLongitude = chosen.longitude
+                    })
                 DateEntryField(if (type == "SERVICIO") "Fecha de inicio (AAAA-MM-DD) *" else "Fecha de inicio (AAAA-MM-DD) *", date, { date = it }, !saving, attemptedSave)
                 if (type == "PROYECTO") DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, attemptedSave && endDate.isNotBlank())
             } else {

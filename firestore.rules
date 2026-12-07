@@ -4,7 +4,7 @@ service cloud.firestore {
     // El modelo actual registra un administrador y su propia empresa por cuenta.
     // No concede roles ni acceso a empresas de otros usuarios.
     match /authProfiles/{uid} {
-      function owner() { return request.auth != null && request.auth.uid == uid; }
+      function owner() { return request.auth != null && request.auth.token.email_verified == true && request.auth.uid == uid; }
       function text(value, min, max) {
         return value is string && value.size() >= min && value.size() <= max;
       }
@@ -32,7 +32,7 @@ service cloud.firestore {
     // Los datos de negocio se separan por UID de Firebase (un UID = una empresa en el modelo actual).
     // La app nunca acepta un companyUid enviado por un usuario distinto.
     match /companyData/{companyUid}/records/{recordId} {
-      function owner() { return request.auth != null && request.auth.uid == companyUid; }
+      function owner() { return request.auth != null && request.auth.token.email_verified == true && request.auth.uid == companyUid; }
       function validRecord() {
         let d = request.resource.data;
         return d.keys().hasAll(['kind', 'identity', 'payload', 'hash', 'revision', 'deleted', 'updatedAt', 'deviceId'])
@@ -59,7 +59,7 @@ service cloud.firestore {
     // Si hay una edición simultánea, el cliente guarda la versión desplazada aquí antes de
     // aceptar la revisión remota. Solo el administrador de la empresa puede consultar la copia.
     match /companyData/{companyUid}/conflicts/{conflictId} {
-      function owner() { return request.auth != null && request.auth.uid == companyUid; }
+      function owner() { return request.auth != null && request.auth.token.email_verified == true && request.auth.uid == companyUid; }
       function validConflict() {
         let d = request.resource.data;
         return d.keys().hasAll(['sourceRecordId', 'kind', 'identity', 'payload', 'hash', 'deviceId', 'createdAt'])

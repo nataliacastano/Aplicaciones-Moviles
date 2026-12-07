@@ -100,7 +100,13 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                     locationLatitude = suggestion.latitude
                     locationLongitude = suggestion.longitude
                 }, label = "Ubicación o dirección *", enabled = !saving,
-                    verified = locationLatitude != null && locationLongitude != null)
+                    verified = locationLatitude != null && locationLongitude != null, enableMapSelection = true,
+                    selectedPoint = if (locationLatitude != null && locationLongitude != null) locationLatitude!! to locationLongitude!! else null,
+                    onLocationConfirmed = { chosen ->
+                        location = chosen.address
+                        locationLatitude = chosen.latitude
+                        locationLongitude = chosen.longitude
+                    })
                 DateEntryField(if (type == "SERVICIO") "Fecha de apertura (AAAA-MM-DD) *" else "Fecha de inicio (AAAA-MM-DD) *", startDate, { startDate = it }, !saving, true)
                 if (type == "PROYECTO") DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, endDate.isNotBlank())
             }

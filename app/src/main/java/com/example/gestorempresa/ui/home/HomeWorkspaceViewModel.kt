@@ -117,4 +117,16 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
             finally { saving.value = false }
         }
     }
+
+    fun saveResult(action: suspend HomeDao.() -> Long, onSuccess: (Long) -> Unit) {
+        if (saving.value) return
+        saving.value = true
+        saveError.value = null
+        viewModelScope.launch {
+            try { onSuccess(dao.action()) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { saveError.value = "No se ha podido guardar. Inténtalo de nuevo." }
+            finally { saving.value = false }
+        }
+    }
 }

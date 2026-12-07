@@ -50,7 +50,7 @@ class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private v
             awaitClose { }
         } else {
             val listener = FirebaseAuth.IdTokenListener { current ->
-                trySend(current.currentUser?.let { IdentidadRemota(it.uid, it.email.orEmpty()) })
+                trySend(current.currentUser?.let { IdentidadRemota(it.uid, it.email.orEmpty(), it.isEmailVerified) })
             }
             sdk.addIdTokenListener(listener)
             awaitClose { sdk.removeIdTokenListener(listener) }
@@ -60,13 +60,20 @@ class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private v
     override suspend fun registrar(email: String, password: String): IdentidadRemota = llamar {
         val user = servicio().createUserWithEmailAndPassword(email, password).esperar().user
             ?: throw ErrorServicioAuth(ErrorAuth.SERVICIO_NO_DISPONIBLE)
-        IdentidadRemota(user.uid, user.email.orEmpty())
+        IdentidadRemota(user.uid, user.email.orEmpty(), user.isEmailVerified)
     }
 
     override suspend fun ingresar(email: String, password: String): IdentidadRemota = llamar {
         val user = servicio().signInWithEmailAndPassword(email, password).esperar().user
             ?: throw ErrorServicioAuth(ErrorAuth.CREDENCIALES_INVALIDAS)
-        IdentidadRemota(user.uid, user.email.orEmpty())
+        IdentidadRemota(user.uid, user.email.orEmpty(), user.isEmailVerified)
+    }
+
+    override suspend fun enviarVerificacion() {
+        llamar {
+            val user = servicio().currentUser ?: throw ErrorServicioAuth(ErrorAuth.CREDENCIALES_INVALIDAS)
+            user.sendEmailVerification().esperar()
+        }
     }
 
     override suspend fun enviarRecuperacion(email: String) {

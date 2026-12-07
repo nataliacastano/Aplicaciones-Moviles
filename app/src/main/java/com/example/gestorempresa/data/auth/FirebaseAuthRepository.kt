@@ -36,7 +36,8 @@ class FirebaseAuthRepository @Inject constructor(
             delay(60_000)
         }
     }) { session, identity, busy, _ ->
-        session?.takeIf { !busy && (it.usuario.firebaseUid == null || it.usuario.firebaseUid == identity?.uid) }
+        session?.takeIf { currentSession -> !busy && (currentSession.usuario.firebaseUid == null ||
+            identity?.let { remoteIdentity -> remoteIdentity.uid == currentSession.usuario.firebaseUid && remoteIdentity.emailVerificado } == true) }
     }.distinctUntilChanged()
 
     override suspend fun registrar(datos: RegistroUsuario): ResultadoAuth = ejecutar {
@@ -48,19 +49,18 @@ class FirebaseAuthRepository @Inject constructor(
         autenticando.value = true
         try {
             val identity = remote.registrar(email, datos.password)
-            // Conservamos una copia recuperable. Nunca borramos una cuenta por un timeout:
-            // el servidor podría haber confirmado el alta aunque su respuesta no llegase.
             val profile = PerfilCuentaRemoto(identity.uid, datos.nombre.trim(), datos.apellidos.trim(),
                 identity.uid, datos.empresa.trim(), datos.sector, clock.millis())
-            val published = try {
-                perfiles.crearSiFalta(profile)
+            val verificacionEnviada = try {
+                remote.enviarVerificacion()
+                true
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) {
-                guardarCopia(identity, profile, abrirSesion = false)
-                return@ejecutar ResultadoAuth.Error(ErrorAuth.PERFIL_SINCRONIZACION_PENDIENTE)
-            }
-            guardarCopia(identity, published, abrirSesion = false)
-            ResultadoAuth.Correcto
+            catch (_: Exception) { false }
+            // Conserva los datos en este móvil, pero no publica el perfil ni abre una sesión
+            // hasta que el propietario confirme el correo y vuelva a iniciar sesión.
+            guardarCopia(identity, profile, abrirSesion = false)
+            if (verificacionEnviada) ResultadoAuth.Correcto
+            else ResultadoAuth.Error(ErrorAuth.EMAIL_VERIFICACION_NO_ENVIADA)
         } finally { remote.salir(); autenticando.value = false }
     }
 
@@ -76,6 +76,7 @@ class FirebaseAuthRepository @Inject constructor(
         autenticando.value = true
         var success = false
         try {
+            var altaMigrada = false
             val identity = if (localProfile != null && localProfile.firebaseUid == null) {
                 // Un correo coincidente no acredita la propiedad de los datos antiguos.
                 val now = clock.millis()
@@ -89,7 +90,7 @@ class FirebaseAuthRepository @Inject constructor(
                 try { remote.ingresar(normalized, password) }
                 catch (e: ErrorServicioAuth) {
                     if (e.tipo != ErrorAuth.CREDENCIALES_INVALIDAS) throw e
-                    try { remote.registrar(normalized, password) }
+                    try { remote.registrar(normalized, password).also { altaMigrada = true } }
                     catch (collision: ErrorServicioAuth) {
                         if (collision.tipo == ErrorAuth.EMAIL_EN_USO) throw ErrorServicioAuth(ErrorAuth.VINCULACION_NECESARIA)
                         throw collision
@@ -100,6 +101,14 @@ class FirebaseAuthRepository @Inject constructor(
             if (AuthValidator.normalizarEmail(identity.email) != normalized ||
                 (localProfile?.firebaseUid != null && localProfile.firebaseUid != identity.uid)) {
                 return@ejecutar ResultadoAuth.Error(ErrorAuth.CREDENCIALES_INVALIDAS)
+            }
+            if (!identity.emailVerificado) {
+                if (altaMigrada) {
+                    try { remote.enviarVerificacion() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { return@ejecutar ResultadoAuth.Error(ErrorAuth.EMAIL_VERIFICACION_NO_ENVIADA) }
+                }
+                return@ejecutar ResultadoAuth.Error(ErrorAuth.EMAIL_NO_VERIFICADO)
             }
             val profile = perfiles.obtener(identity.uid) ?: run {
                 // Se publica una vez desde el teléfono que conserva los datos y solo
@@ -118,6 +127,20 @@ class FirebaseAuthRepository @Inject constructor(
             if (!success && identidadPendiente == null) remote.salir()
             autenticando.value = false
         }
+    }
+
+    override suspend fun reenviarVerificacion(email: String, password: String): ResultadoAuth = ejecutar {
+        if (AuthValidator.validarLogin(email, password, maxLength = 4096).isNotEmpty()) {
+            return@ejecutar ResultadoAuth.Error(ErrorAuth.DATOS_INVALIDOS)
+        }
+        if (!remote.configurado) return@ejecutar ResultadoAuth.Error(ErrorAuth.SERVICIO_NO_CONFIGURADO)
+        autenticando.value = true
+        try {
+            val identity = remote.ingresar(AuthValidator.normalizarEmail(email), password)
+            if (identity.emailVerificado) return@ejecutar ResultadoAuth.Error(ErrorAuth.EMAIL_YA_VERIFICADO)
+            remote.enviarVerificacion()
+            ResultadoAuth.Correcto
+        } finally { remote.salir(); autenticando.value = false }
     }
 
     override suspend fun completarPerfil(datos: DatosCuenta): ResultadoAuth = ejecutar {
@@ -155,6 +178,7 @@ class FirebaseAuthRepository @Inject constructor(
         mutex.withLock {
             try {
                 val identity = remote.identidad.first() ?: return@withLock
+                if (!identity.emailVerificado) return@withLock
                 if (identidadPendiente == identity) {
                     perfiles.obtener(identity.uid)?.let {
                         guardarCopia(identity, it, abrirSesion = true)

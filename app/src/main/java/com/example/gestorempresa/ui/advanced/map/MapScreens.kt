@@ -21,6 +21,9 @@ import kotlinx.coroutines.launch
 fun UnidadTrabajoEntity.toPin(): MapPin? = if (latitud != null && longitud != null)
     MapPin(id, titulo, listOf(clienteNombre, direccionUbicacion, estado).filter { it.isNotBlank() }.joinToString(" · "), latitud, longitud) else null
 
+/** Destino externo para abrir una dirección desde una ficha, con coordenadas si están disponibles. */
+data class MapAddress(val address: String, val latitude: Double? = null, val longitude: Double? = null, val label: String = "Ubicación")
+
 /**
  * Mapa con la ubicación de todos los servicios y proyectos (y, por tanto, de sus clientes). Válido para cualquier sector.
  * Se puede filtrar por estado; al tocar dos veces un punto se abre su ficha.
