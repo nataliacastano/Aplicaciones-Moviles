@@ -5,8 +5,9 @@ import com.example.gestorempresa.ui.home.CatalogKind
 import com.example.gestorempresa.ui.home.CatalogSelection
 import com.example.gestorempresa.ui.home.HomeWorkspaceState
 import com.example.gestorempresa.ui.advanced.stats.projectCosts
+import com.example.gestorempresa.ui.advanced.map.MapAddress
 
-data class DetailField(val label: String, val value: String, val related: CatalogSelection? = null)
+data class DetailField(val label: String, val value: String, val related: CatalogSelection? = null, val address: MapAddress? = null)
 data class DetailSection(val title: String, val fields: List<DetailField>)
 data class DetailContent(val title: String, val subtitle: String, val sections: List<DetailSection>)
 
@@ -31,7 +32,7 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
             DetailSection("Datos personales", listOf(
                 DetailField("DNI", person.dni), DetailField("Nº de Seguridad Social", person.numeroSeguridadSocial.ifBlank { "Sin indicar" }), DetailField("Teléfono", person.telefono), DetailField("Correo", person.email),
                 DetailField("Tipo de empleado", person.tipoEmpleado), DetailField("Residencia", person.lugarResidencia),
-                DetailField("Dirección", person.direccionPersonal), DetailField("Zonas de trabajo", zone.ifBlank { "Sin indicar" }),
+                DetailField("Dirección", person.direccionPersonal, address = person.direccionPersonal.takeIf { it.isNotBlank() }?.let { MapAddress(it) }), DetailField("Zonas de trabajo", zone.ifBlank { "Sin indicar" }),
                 DetailField("Salario base", "${"%.2f".format(person.salarioBase)} €")
             )),
             DetailSection("Servicios y proyectos", assignments.map { DetailField(it.titulo, "${it.direccionUbicacion} · ${it.estado}") }.ifEmpty { listOf(DetailField("Asignaciones", "Sin asignaciones")) }),
@@ -72,7 +73,8 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
             .mapNotNull { use -> state.materials.firstOrNull { it.id == use.materialId }?.proveedorId }.distinct()
             .mapNotNull { supplierId -> state.suppliers.firstOrNull { it.id == supplierId } }
         return DetailContent(project.titulo, "${project.tipo} · ${project.estado}", listOf(
-            DetailSection("Datos del servicio", listOf(DetailField("Cliente", project.clienteNombre.ifBlank { "Sin cliente asociado" }), DetailField("Ubicación", project.direccionUbicacion),
+            DetailSection("Datos del servicio", listOf(DetailField("Cliente", project.clienteNombre.ifBlank { "Sin cliente asociado" }), DetailField("Ubicación", project.direccionUbicacion,
+                address = project.direccionUbicacion.takeIf { it.isNotBlank() }?.let { MapAddress(it, project.latitud, project.longitud, project.titulo) }),
                 DetailField("Fecha de inicio", project.fechaInicio), DetailField("Finalización prevista", project.fechaFin ?: "Sin fecha prevista"),
                 DetailField("Coordenadas", if (project.latitud != null && project.longitud != null) "${project.latitud}, ${project.longitud}" else "Sin ubicación en mapa"))),
             DetailSection("Equipo asignado", assignments.map { a -> DetailField(state.workerName(a.workerKind, a.workerId), a.workerKind) }

@@ -19,7 +19,7 @@ import com.example.gestorempresa.domain.auth.SesionUsuario
 import com.example.gestorempresa.ui.auth.*
 import kotlinx.serialization.Serializable
 
-@Serializable data class Login(val cuentaCreada: Boolean = false) : NavKey
+@Serializable data class Login(val cuentaCreada: Boolean = false, val verificacionEnviada: Boolean = true) : NavKey
 @Serializable data object Registro : NavKey
 @Serializable data object RecuperarPassword : NavKey
 @Serializable data class Inicio(val usuarioId: Long, val empresaId: Long) : NavKey
@@ -49,7 +49,7 @@ fun AuthRoot(
             LaunchedEffect(viewModel) {
                 viewModel.eventos.collect { event ->
                     if (event is AuthEvent.CuentaCreada) {
-                        backStack.clear(); backStack.add(Login(cuentaCreada = true))
+                        backStack.clear(); backStack.add(Login(cuentaCreada = true, verificacionEnviada = event.verificacionEnviada))
                     }
                 }
             }
@@ -63,7 +63,8 @@ fun AuthRoot(
                     entry<Login> { route ->
                         LoginScreen(state, { viewModel.editarLogin(email = it) }, { viewModel.editarLogin(password = it) },
                             viewModel::iniciarSesion, { viewModel.limpiarSecretos(); backStack.add(Registro) }, route.cuentaCreada,
-                            onRecovery = { viewModel.abrirRecuperacion(); backStack.add(RecuperarPassword) })
+                            onRecovery = { viewModel.abrirRecuperacion(); backStack.add(RecuperarPassword) },
+                            verificacionEnviada = route.verificacionEnviada, onResendVerification = viewModel::reenviarVerificacion)
                     }
                     entry<Registro> {
                         RegisterScreen(state, viewModel::editarRegistro, viewModel::registrar, {

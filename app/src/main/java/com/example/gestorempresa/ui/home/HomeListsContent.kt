@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -26,6 +27,7 @@ import com.example.gestorempresa.ui.advanced.documents.AttachmentViewerScreen
 import com.example.gestorempresa.ui.advanced.filesOwnedBy
 import com.example.gestorempresa.ui.advanced.map.LocationPickerScreen
 import com.example.gestorempresa.ui.advanced.map.ProjectsMapScreen
+import com.example.gestorempresa.ui.advanced.map.openInMapsApp
 import com.example.gestorempresa.ui.advanced.stats.StatsScreen
 import com.example.gestorempresa.domain.auth.SesionUsuario
 import com.example.gestorempresa.ui.detail.DetailScreen
@@ -70,6 +72,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     }
     val workspace: HomeViewModel = viewModel(viewModelStoreOwner = owner, factory = factory)
     val state by workspace.state.collectAsStateWithLifecycle()
+    val formStateHolder = rememberSaveableStateHolder()
     var destination by rememberSaveable(companyId) { mutableStateOf("home") }
     val previousDestinations = rememberSaveable(companyId) { mutableStateListOf<String>() }
     var obligationKind by rememberSaveable(companyId) { mutableStateOf("Todos") }
@@ -77,6 +80,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var editingFromDetailId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var editingCatalogItem by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var materialSupplierId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var materialSupplierDetailReturnId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var materialSupplierReturnToMaterial by rememberSaveable(companyId) { mutableStateOf(false) }
+    var materialUsageReturnProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var materialUsageAutoSelectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var selectedDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var deletingItem by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var notice by remember { mutableStateOf<HomeAlert?>(null) }
@@ -110,6 +117,32 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     fun goBack() {
         if (viewingAttachmentId != null) { viewingAttachmentId = null; return }
         if (pickingLocationId != null) { pickingLocationId = null; return }
+        if (destination == "supplier-new" && materialSupplierReturnToMaterial) {
+            materialSupplierReturnToMaterial = false
+            selectedDetail = null
+            destination = if (previousDestinations.isNotEmpty()) previousDestinations.removeAt(previousDestinations.lastIndex) else "home"
+            return
+        }
+        if (destination == "material-new") {
+            materialUsageReturnProjectId?.let { projectId ->
+                materialUsageReturnProjectId = null
+                materialUsageAutoSelectId = null
+                materialSupplierId = null
+                if (previousDestinations.lastOrNull() == CatalogKind.PROJECTS.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = CatalogKind.PROJECTS.name
+                selectedDetail = CatalogSelection(CatalogKind.PROJECTS, projectId)
+                return
+            }
+            materialSupplierDetailReturnId?.let { supplierId ->
+                materialSupplierDetailReturnId = null
+                materialSupplierId = null
+                if (previousDestinations.lastOrNull() == CatalogKind.SUPPLIERS.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = CatalogKind.SUPPLIERS.name
+                selectedDetail = CatalogSelection(CatalogKind.SUPPLIERS, supplierId)
+                return
+            }
+            materialSupplierId = null
+        }
         if (selectedDetail != null) { selectedDetail = null; return }
         if (destination == "employee-edit" && editingFromDetailId != null) {
             selectedDetail = CatalogSelection(CatalogKind.EMPLOYEES, editingFromDetailId!!)
@@ -221,13 +254,26 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 content = remember(selectedDetail, state) { DetailViewModel(selectedDetail!!, state).content },
                                 onBack = { goBack() },
                                 onOpenRelated = { selectedDetail = it },
+                                onOpenAddress = { address -> openInMapsApp(context, address.latitude, address.longitude, address.label, address.address) },
                                 listState = detailListState,
                                 header = { AdvancedDetailHeader(selectedDetail!!, state, workspace, storage, templates) },
                                 footer = {
                                     AdvancedDetailFooter(selectedDetail!!, state, workspace, storage, session.empresa.nombre,
                                         onOpenAttachment = { viewingAttachmentId = it.id },
                                         onOpenMap = { selectedDetail = null; navigate("map") },
-                                        onPickLocation = { pickingLocationId = it })
+                                        onPickLocation = { pickingLocationId = it },
+                                        onRegisterMaterial = { projectId ->
+                                            materialUsageReturnProjectId = projectId
+                                            materialUsageAutoSelectId = null
+                                            materialSupplierId = null
+                                            materialSupplierDetailReturnId = null
+                                            navigate("material-new")
+                                        },
+                                        materialToStartUse = materialUsageAutoSelectId,
+                                        onMaterialUseFlowFinished = {
+                                            materialUsageReturnProjectId = null
+                                            materialUsageAutoSelectId = null
+                                        })
                                 },
                                 actions = {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -249,6 +295,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         if (selectedDetail?.kind == CatalogKind.SUPPLIERS) {
                                             Button(onClick = {
                                                 materialSupplierId = selectedDetail!!.id
+                                                materialSupplierDetailReturnId = selectedDetail!!.id
                                                 selectedDetail = null
                                                 navigate("material-new")
                                             }) { Text("Añadir material a este proveedor") }
@@ -267,20 +314,55 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
                             destination in listOf("employee-new", "employee-edit", "project-new", "movement", "daily") ->
-                                HomeEntryForm(destination, workspace, state, onBack = { goBack() },
-                                    editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
-                                    storage = storage)
+                                formStateHolder.SaveableStateProvider(destination) {
+                                    HomeEntryForm(destination, workspace, state, onBack = { goBack() },
+                                        editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
+                                        storage = storage)
+                                }
                             destination == "record-edit" && editingCatalogItem != null -> EditCatalogItemScreen(
                                 editingCatalogItem!!, state, workspace,
                                 onBack = { goBack() }
                             )
                             destination in listOf("subcontractor-new", "supplier-new", "material-new", "assignment", "obligation-new", "task-new") ->
-                                ModuleRecordForm(destination, state, workspace, initialSupplierId = materialSupplierId) {
-                                    if (destination == "material-new" && materialSupplierId != null) {
-                                        val supplierId = materialSupplierId!!
-                                        destination = "SUPPLIERS"
-                                        selectedDetail = CatalogSelection(CatalogKind.SUPPLIERS, supplierId)
-                                    } else goBack()
+                                formStateHolder.SaveableStateProvider(destination) {
+                                    ModuleRecordForm(route = destination, state = state, vm = workspace, initialSupplierId = materialSupplierId,
+                                        onRegisterSupplier = {
+                                            materialSupplierReturnToMaterial = destination == "material-new"
+                                            navigate("supplier-new")
+                                        },
+                                        onRegisterWorker = { workerKind ->
+                                            navigate(if (workerKind == "EMPLEADO") "employee-new" else "subcontractor-new")
+                                        },
+                                        onSupplierCreated = { supplierId ->
+                                            if (materialSupplierReturnToMaterial) {
+                                                materialSupplierReturnToMaterial = false
+                                                materialSupplierId = supplierId
+                                            }
+                                            goBack()
+                                        },
+                                        onMaterialCreated = { materialId ->
+                                            val projectId = materialUsageReturnProjectId
+                                            val supplierDetailId = materialSupplierDetailReturnId
+                                            when {
+                                                projectId != null -> {
+                                                    materialUsageAutoSelectId = materialId
+                                                    materialSupplierId = null
+                                                    materialSupplierDetailReturnId = null
+                                                    if (previousDestinations.lastOrNull() == CatalogKind.PROJECTS.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                                                    destination = CatalogKind.PROJECTS.name
+                                                    selectedDetail = CatalogSelection(CatalogKind.PROJECTS, projectId)
+                                                }
+                                                supplierDetailId != null -> {
+                                                    materialSupplierId = null
+                                                    materialSupplierDetailReturnId = null
+                                                    if (previousDestinations.lastOrNull() == CatalogKind.SUPPLIERS.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                                                    destination = CatalogKind.SUPPLIERS.name
+                                                    selectedDetail = CatalogSelection(CatalogKind.SUPPLIERS, supplierDetailId)
+                                                }
+                                                else -> { materialSupplierId = null; goBack() }
+                                            }
+                                        },
+                                        onBack = { goBack() })
                                 }
                             else -> HomeScreen(stateOverride = state.summary(session.usuario.nombre, session.empresa.nombre, warnDays = warnDays),
                                 calendarItems = state.dueItems(),

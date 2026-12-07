@@ -19,10 +19,11 @@ data class AuthUiState(
     val intentoValidacion: Int = 0,
     val mensaje: String? = null, val ocupado: Boolean = false,
     val emailRecuperacion: String = "", val recuperacionSolicitada: Boolean = false,
-    val completandoPerfil: Boolean = false, val datosCuenta: DatosCuenta = DatosCuenta()
+    val completandoPerfil: Boolean = false, val datosCuenta: DatosCuenta = DatosCuenta(),
+    val verificacionPendiente: Boolean = false
 )
 
-sealed interface AuthEvent { data class CuentaCreada(val email: String) : AuthEvent }
+sealed interface AuthEvent { data class CuentaCreada(val email: String, val verificacionEnviada: Boolean = true) : AuthEvent }
 
 @HiltViewModel
 class AuthViewModel @Inject constructor(
@@ -55,7 +56,8 @@ class AuthViewModel @Inject constructor(
         if (_ui.value.ocupado) return
         savedState["loginEmail"] = email
         _ui.update { state -> state.copy(email = email, password = password,
-            errores = if (state.errores.isEmpty()) emptyMap() else AuthValidator.validarLogin(email, password, 4096), mensaje = null) }
+            errores = if (state.errores.isEmpty()) emptyMap() else AuthValidator.validarLogin(email, password, 4096),
+            mensaje = null, verificacionPendiente = if (email != state.email) false else state.verificacionPendiente) }
     }
 
     fun editarRegistro(datos: RegistroUsuario) {
@@ -75,7 +77,21 @@ class AuthViewModel @Inject constructor(
         if (errors.isNotEmpty()) { _ui.update { it.copy(errores = errors) }; return }
         lanzar {
             val result = repository.iniciarSesion(form.email, form.password)
-            _ui.update { it.copy(password = "") }
+            if (result != ResultadoAuth.Error(ErrorAuth.EMAIL_NO_VERIFICADO)) _ui.update { it.copy(password = "") }
+            mostrarResultado(result)
+        }
+    }
+
+    fun reenviarVerificacion() {
+        val form = _ui.value
+        val errors = AuthValidator.validarLogin(form.email, form.password, maxLength = 4096)
+        if (errors.isNotEmpty()) { _ui.update { it.copy(errores = errors) }; return }
+        lanzar {
+            val result = repository.reenviarVerificacion(form.email, form.password)
+            if (result == ResultadoAuth.Correcto || result == ResultadoAuth.Error(ErrorAuth.EMAIL_YA_VERIFICADO)) {
+                _ui.update { it.copy(password = "", verificacionPendiente = false,
+                    mensaje = if (result == ResultadoAuth.Correcto) "Correo de verificación enviado. Revisa tu bandeja de entrada y spam." else null) }
+            }
             mostrarResultado(result)
         }
     }
@@ -115,11 +131,13 @@ class AuthViewModel @Inject constructor(
         if (errors.isNotEmpty()) { _ui.update { it.copy(errores = errors, intentoValidacion = it.intentoValidacion + 1) }; return }
         lanzar {
             when (val result = repository.registrar(form)) {
-                ResultadoAuth.Correcto -> {
+                ResultadoAuth.Correcto, ResultadoAuth.Error(ErrorAuth.EMAIL_VERIFICACION_NO_ENVIADA) -> {
+                    val enviada = result == ResultadoAuth.Correcto
                     val email = AuthValidator.normalizarEmail(form.email)
                     savedState["loginEmail"] = email
-                    _ui.update { it.copy(email = email, registro = it.registro.copy(password = "", confirmarPassword = "")) }
-                    eventChannel.send(AuthEvent.CuentaCreada(email))
+                    _ui.update { it.copy(email = email, password = "", verificacionPendiente = !enviada,
+                        registro = it.registro.copy(password = "", confirmarPassword = "")) }
+                    eventChannel.send(AuthEvent.CuentaCreada(email, enviada))
                 }
                 is ResultadoAuth.Error -> {
                     mostrarResultado(result)
@@ -206,6 +224,17 @@ class AuthViewModel @Inject constructor(
             ErrorAuth.PERFIL_SINCRONIZACION_PENDIENTE -> "La cuenta se creó, pero falta sincronizar el perfil. No vuelvas a registrarte: inicia sesión en este teléfono con conexión para completar el proceso."
             ErrorAuth.VINCULACION_NECESARIA -> "El correo ya tiene otra contraseña en el servicio de acceso. Contacta con el responsable para vincular tu cuenta anterior."
             ErrorAuth.DEMASIADAS_SOLICITUDES -> "Demasiadas solicitudes. Espera unos minutos antes de volver a intentarlo."
+            ErrorAuth.EMAIL_NO_VERIFICADO -> "Verifica tu correo desde el enlace que te enviamos y vuelve a iniciar sesión. Revisa también spam."
+            ErrorAuth.EMAIL_VERIFICACION_NO_ENVIADA -> "La cuenta se creó, pero no se pudo enviar el correo. Escribe tu contraseña y pulsa «Reenviar correo de verificación»."
+            ErrorAuth.EMAIL_YA_VERIFICADO -> "El correo ya está verificado. Inicia sesión."
         }) }
+        if (result == ResultadoAuth.Error(ErrorAuth.EMAIL_NO_VERIFICADO) ||
+            result == ResultadoAuth.Error(ErrorAuth.EMAIL_VERIFICACION_NO_ENVIADA)) {
+            _ui.update { it.copy(verificacionPendiente = true) }
+        }
+        if (result == ResultadoAuth.Error(ErrorAuth.EMAIL_YA_VERIFICADO)) {
+            _ui.update { it.copy(verificacionPendiente = false) }
+        }
+        if (result == ResultadoAuth.Correcto) _ui.update { it.copy(verificacionPendiente = false) }
     }
 }

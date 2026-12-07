@@ -54,6 +54,15 @@ fun formatTimeInput(input: String): String {
     return if (digits.length <= 2) digits else digits.take(2) + ":" + digits.drop(2)
 }
 
+/** Filtra a dígitos y traslada cursor, selección y composición al texto resultante. */
+fun digitOnlyFieldValue(input: TextFieldValue, maxDigits: Int): TextFieldValue {
+    val digits = input.text.filter(Char::isDigit).take(maxDigits.coerceAtLeast(0))
+    fun map(offset: Int): Int = input.text.take(offset.coerceIn(0, input.text.length))
+        .count(Char::isDigit).coerceAtMost(digits.length)
+    fun mapRange(range: TextRange) = TextRange(map(range.start), map(range.end))
+    return TextFieldValue(digits, mapRange(input.selection), input.composition?.let(::mapRange))
+}
+
 /** Hora válida en formato de 24 horas HH:mm (00:00 a 23:59), o null. */
 fun parseTime(value: String): LocalTime? {
     val match = Regex("^([01]\\d|2[0-3]):([0-5]\\d)$").matchEntire(value) ?: return null
@@ -122,10 +131,9 @@ fun DateField(label: String, value: String, onValueChange: (String) -> Unit, mod
     OutlinedTextField(
         value = fieldValue,
         onValueChange = { next ->
-            val digits = next.text.filter(Char::isDigit).take(8)
-            fun mapped(offset: Int) = next.text.take(offset.coerceIn(0, next.text.length)).count(Char::isDigit).coerceAtMost(digits.length)
-            fieldValue = TextFieldValue(digits, TextRange(mapped(next.selection.start), mapped(next.selection.end)))
-            onValueChange(formatDateInput(digits))
+            val normalized = digitOnlyFieldValue(next, 8)
+            fieldValue = normalized
+            onValueChange(formatDateInput(normalized.text))
         },
         label = { Text(label + if (required) " *" else " (opcional)") },
         placeholder = { Text("AAAA-MM-DD") },
@@ -169,10 +177,9 @@ fun TimeField(label: String, value: String, onValueChange: (String) -> Unit, mod
     OutlinedTextField(
         value = fieldValue,
         onValueChange = { next ->
-            val digits = next.text.filter(Char::isDigit).take(4)
-            fun mapped(offset: Int) = next.text.take(offset.coerceIn(0, next.text.length)).count(Char::isDigit).coerceAtMost(digits.length)
-            fieldValue = TextFieldValue(digits, TextRange(mapped(next.selection.start), mapped(next.selection.end)))
-            onValueChange(formatTimeInput(digits))
+            val normalized = digitOnlyFieldValue(next, 4)
+            fieldValue = normalized
+            onValueChange(formatTimeInput(normalized.text))
         },
         label = { Text(label + if (required) " *" else "") },
         placeholder = { Text("HH:mm") },

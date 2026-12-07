@@ -1,6 +1,8 @@
 package com.example.gestorempresa.ui.advanced.forms
 
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
@@ -64,5 +66,19 @@ class DateTimeFieldsTest {
             .filter(AnnotatedString("1234"))
         assertEquals("1234", transformation.text.text)
         assertEquals(4, transformation.offsetMapping.originalToTransformed(4))
+    }
+
+    @Test fun digitFilteringPreservesCaretWhenEditingMiddleAndPasting() {
+        val edited = digitOnlyFieldValue(TextFieldValue("123945", TextRange(3)), maxDigits = 12)
+        assertEquals("123945", edited.text)
+        assertEquals(3, edited.selection.start)
+
+        val pasted = digitOnlyFieldValue(TextFieldValue("1234 5678", TextRange(9)), maxDigits = 12)
+        assertEquals("12345678", pasted.text)
+        assertEquals(8, pasted.selection.start)
+
+        val filtered = digitOnlyFieldValue(TextFieldValue("2026x130", TextRange(6)), maxDigits = 8)
+        assertEquals("2026130", filtered.text)
+        assertEquals(5, filtered.selection.start)
     }
 }

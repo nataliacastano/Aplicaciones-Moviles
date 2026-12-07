@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.gestorempresa.data.geo.AddressProvider
 import com.example.gestorempresa.data.geo.AddressSuggestion
 import com.example.gestorempresa.data.geo.PhotonAddressProvider
@@ -27,10 +30,13 @@ val defaultAddressProvider: AddressProvider by lazy { PhotonAddressProvider() }
 @Composable
 fun AddressAutocompleteField(value: String, onValueChange: (String) -> Unit, onSelected: (AddressSuggestion) -> Unit,
     modifier: Modifier = Modifier, label: String = "Dirección", enabled: Boolean = true, verified: Boolean = false,
-    near: Pair<Double, Double>? = null, provider: AddressProvider = defaultAddressProvider) {
+    near: Pair<Double, Double>? = null, provider: AddressProvider = defaultAddressProvider,
+    enableMapSelection: Boolean = false, selectedPoint: Pair<Double, Double>? = null,
+    onLocationConfirmed: ((ConfirmedLocation) -> Unit)? = null) {
     var suggestions by remember { mutableStateOf(emptyList<AddressSuggestion>()) }
     var loading by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var mapPickerOpen by rememberSaveable { mutableStateOf(false) }
     // Se busca solo cuando el usuario escribe, no cuando el texto viene de elegir una sugerencia.
     var userTyped by remember { mutableStateOf(false) }
     val latestNear by rememberUpdatedState(near)
@@ -60,6 +66,18 @@ fun AddressAutocompleteField(value: String, onValueChange: (String) -> Unit, onS
                 })
             },
             trailingIcon = { if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) })
+        if (enableMapSelection) {
+            selectedPoint?.let { point ->
+                Card(shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().height(116.dp)) {
+                        OsmMap(listOf(MapPin(0, label, value, point.first, point.second)), Modifier.fillMaxSize(), interactive = false)
+                    }
+                }
+            }
+            OutlinedButton(enabled = enabled && onLocationConfirmed != null, onClick = { mapPickerOpen = true }) {
+                Text(if (selectedPoint == null) "Elegir ubicación en el mapa" else "Cambiar ubicación en el mapa")
+            }
+        }
         if (suggestions.isNotEmpty()) {
             Card(shape = RoundedCornerShape(12.dp), elevation = CardDefaults.cardElevation(4.dp)) {
                 Column {
@@ -81,6 +99,14 @@ fun AddressAutocompleteField(value: String, onValueChange: (String) -> Unit, onS
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+    if (mapPickerOpen && onLocationConfirmed != null) Dialog(onDismissRequest = { mapPickerOpen = false },
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            LocationPickerContent(title = "Ubicación de ${label.lowercase()}", initialAddress = value, initialPoint = selectedPoint,
+                onCancel = { mapPickerOpen = false }, provider = provider,
+                onConfirm = { chosen -> onLocationConfirmed(chosen); mapPickerOpen = false })
         }
     }
 }

@@ -19,8 +19,10 @@ import com.example.gestorempresa.domain.phone.InternationalPhones
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
-@Composable fun ModuleRecordForm(route: String, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, initialSupplierId: Long? = null, onBack: () -> Unit) {
-    key(route, initialSupplierId) {
+@Composable fun ModuleRecordForm(route: String, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, initialSupplierId: Long? = null,
+    onRegisterSupplier: () -> Unit = {}, onRegisterWorker: (String) -> Unit = {},
+    onSupplierCreated: ((Long) -> Unit)? = null, onMaterialCreated: ((Long) -> Unit)? = null, onBack: () -> Unit) {
+    key(route) {
         var title by rememberSaveable { mutableStateOf("") }
         var contact by rememberSaveable { mutableStateOf("") }
         var phone by rememberSaveable { mutableStateOf("") }
@@ -42,6 +44,9 @@ import kotlinx.coroutines.launch
         var workerSearch by rememberSaveable { mutableStateOf("") }
         var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
         var supplierId by rememberSaveable { mutableStateOf(initialSupplierId) }
+        LaunchedEffect(route, initialSupplierId) {
+            if (route == "material-new" && initialSupplierId != null) supplierId = initialSupplierId
+        }
         var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
         var error by rememberSaveable { mutableStateOf<String?>(null) }
         val saving by vm.saving.collectAsStateWithLifecycle()
@@ -77,7 +82,11 @@ import kotlinx.coroutines.launch
                     EntryField("Nombre del material *", title, { title = it }, !saving)
                     if (initialSupplierId == null) SelectionField("Proveedor *", supplierId, state.suppliers.map { it.id to it.nombreEmpresa }, !saving) { supplierId = it }
                     else Text("Proveedor: ${state.suppliers.firstOrNull { it.id == initialSupplierId }?.nombreEmpresa.orEmpty()}")
-                    if (state.suppliers.isEmpty()) Text("Primero añade un proveedor desde su listado.")
+                    if (state.suppliers.isEmpty()) {
+                        Text("Para registrar este material necesitas asignarle un proveedor.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Button(enabled = !saving, onClick = onRegisterSupplier) { Text("Registrar proveedor") }
+                        TextButton(enabled = !saving, onClick = onBack) { Text("Cancelar") }
+                    }
                     EntryField("Unidad de medida *", unit, { unit = it }, !saving)
                     val previousUnits = state.materials.map { it.unidadMedida.trim() }.filter(String::isNotBlank).distinctBy { it.normalizedSearch() }
                     if (previousUnits.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -104,7 +113,14 @@ import kotlinx.coroutines.launch
                             }
                         Text("Seleccionados: ${selectedWorkerIds.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else SelectionField("Trabajador *", workerId, workers, !saving) { workerId = it }
-                    if (workers.isEmpty()) Text("Primero añade un trabajador activo del tipo seleccionado.")
+                    if (workers.isEmpty()) {
+                        Text("Todavía no tienes trabajadores registrados de este tipo. Para asignar una zona laboral, primero registra uno.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (route == "assignment") Button(enabled = !saving, onClick = { onRegisterWorker(workerKind) }) {
+                            Text(if (workerKind == "EMPLEADO") "Registrar empleado" else "Registrar subcontratado")
+                        }
+                        if (route == "assignment") TextButton(enabled = !saving, onClick = onBack) { Text("Cancelar") }
+                    }
                     if (route == "assignment") {
                         Text("Añade zonas habituales sin sustituir las anteriores. También puedes asignar varias personas al mismo servicio.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         val existingZones = state.workerMeta.filter { it.workerId in selectedWorkerIds && it.workerKind == workerKind }.map { it.workZone }.distinct()
@@ -142,14 +158,18 @@ import kotlinx.coroutines.launch
                             scope.launch { phoneFocus.requestFocus(); phoneBring.bringIntoView() }
                         }
                     else if (route == "subcontractor-new" && cents == null) error = "La tarifa debe ser positiva o cero, con hasta dos decimales."
+                        else if (route == "supplier-new") vm.saveResult({
+                            addSupplier(ProveedorEntity(nombreEmpresa = title.trim(), cif = tax.trim(), telefono = savedPhone, email = email.trim(), personaContacto = contact.trim()))
+                        }) { id -> onSupplierCreated?.invoke(id) ?: onBack() }
                         else vm.save({
-                            if (route == "supplier-new") addSupplier(ProveedorEntity(nombreEmpresa = title.trim(), cif = tax.trim(), telefono = savedPhone, email = email.trim(), personaContacto = contact.trim()))
-                            else addSubcontractor(SubcontratadoEntity(nombreComercial = title.trim(), personaContacto = contact.trim(), cifDni = tax.trim(), telefono = savedPhone, email = email.trim(), oficio = trade.trim(), tarifaHoraPorDefecto = cents!! / 100.0))
+                            addSubcontractor(SubcontratadoEntity(nombreComercial = title.trim(), personaContacto = contact.trim(), cifDni = tax.trim(), telefono = savedPhone, email = email.trim(), oficio = trade.trim(), tarifaHoraPorDefecto = cents!! / 100.0))
                         }, onBack)
                     }
                     "material-new" -> {
                         if (title.isBlank() || unit.isBlank() || cents == null || state.suppliers.none { it.id == supplierId }) error = "Indica nombre, unidad, proveedor y un precio válido."
-                        else vm.save({ addMaterial(MaterialEntity(proveedorId = supplierId!!, nombreMaterial = title.trim(), unidadMedida = unit.trim(), precioUnitario = cents / 100.0)) }, onBack)
+                        else vm.saveResult({ addMaterial(MaterialEntity(proveedorId = supplierId!!, nombreMaterial = title.trim(), unidadMedida = unit.trim(), precioUnitario = cents / 100.0)) }) { id ->
+                            onMaterialCreated?.invoke(id) ?: onBack()
+                        }
                     }
                     "assignment", "obligation-new" -> {
                         val id = workerId

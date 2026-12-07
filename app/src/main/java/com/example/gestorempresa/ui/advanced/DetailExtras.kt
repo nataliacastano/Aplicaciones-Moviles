@@ -75,7 +75,8 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
 /** Parte inferior de la ficha: mapa, fotos, materiales usados y documentos (PDF). */
 @Composable
 fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
-    companyName: String, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit) {
+    companyName: String, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit,
+    onRegisterMaterial: (Long) -> Unit = {}, materialToStartUse: Long? = null, onMaterialUseFlowFinished: () -> Unit = {}) {
     val owner = selection.kind.ownerKind()
     val saveError by workspace.saveError.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -83,7 +84,8 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
         if (selection.kind == CatalogKind.PROJECTS) {
             state.projects.firstOrNull { it.id == selection.id }?.let { project ->
                 ProjectMapCard(project, onOpenMap) { onPickLocation(project.id) }
-                MaterialUsageCard(project.id, state, workspace)
+                MaterialUsageCard(project.id, state, workspace, onRegisterMaterial,
+                    materialToStartUse.takeIf { project.id == selection.id }, onMaterialUseFlowFinished)
                 PhotosCard(owner, project.id, state.attachments, storage, workspace, onOpenAttachment, "📷 Fotos del servicio y trabajos realizados")
             }
         }
@@ -112,10 +114,21 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
 
 /** Materiales usados en un servicio o proyecto, con el precio que tenían ese día. */
 @Composable
-private fun MaterialUsageCard(projectId: Long, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel) {
+private fun MaterialUsageCard(projectId: Long, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel,
+    onRegisterMaterial: (Long) -> Unit, autoSelectMaterialId: Long?, onFlowFinished: () -> Unit) {
     val uses = state.materialUses.filter { it.unidadTrabajoId == projectId }
     val saving by workspace.saving.collectAsState()
-    var adding by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable(projectId) { mutableStateOf(false) }
+    var materialId by rememberSaveable(projectId) { mutableStateOf<Long?>(null) }
+    var quantity by rememberSaveable(projectId) { mutableStateOf("") }
+    var date by rememberSaveable(projectId) { mutableStateOf(LocalDate.now().toString()) }
+    var error by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(autoSelectMaterialId, state.materials) {
+        if (autoSelectMaterialId != null && state.materials.any { it.id == autoSelectMaterialId }) {
+            materialId = autoSelectMaterialId
+            adding = true
+        }
+    }
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("🧱 Materiales utilizados", style = MaterialTheme.typography.titleMedium)
@@ -133,18 +146,16 @@ private fun MaterialUsageCard(projectId: Long, state: HomeWorkspaceState, worksp
             }
             if (uses.isNotEmpty()) Text("Coste de materiales: ${"%.2f".format(uses.sumOf { it.cantidad * it.precioUnitarioAplicado })} €",
                 style = MaterialTheme.typography.titleSmall)
-            Button(enabled = !saving && state.materials.isNotEmpty(), onClick = { adding = true }) { Text("Registrar material usado") }
-            if (state.materials.isEmpty()) Text("Primero da de alta materiales desde Proveedores.", style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(enabled = !saving, onClick = {
+                if (state.materials.isEmpty()) onRegisterMaterial(projectId) else adding = true
+            }) { Text(if (state.materials.isEmpty()) "Registrar primer material" else "Registrar material usado") }
+            if (state.materials.isEmpty()) Text("Todavía no tienes materiales registrados. Registra uno y volverás a este servicio para indicar la cantidad utilizada.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
     if (adding) {
-        var materialId by rememberSaveable { mutableStateOf<Long?>(null) }
-        var quantity by rememberSaveable { mutableStateOf("") }
-        var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
-        var error by remember { mutableStateOf<String?>(null) }
         val selected = state.materials.firstOrNull { it.id == materialId }
-        AlertDialog(onDismissRequest = { if (!saving) adding = false }, title = { Text("Material usado") },
+        AlertDialog(onDismissRequest = { if (!saving) { adding = false; onFlowFinished() } }, title = { Text("Material usado") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SelectionField("Material", materialId, state.materials.map { it.id to "${it.nombreMaterial} (${"%.2f".format(it.precioUnitario)} €/${it.unidadMedida})" }, !saving) { materialId = it }
@@ -164,10 +175,10 @@ private fun MaterialUsageCard(projectId: Long, state: HomeWorkspaceState, worksp
                         else -> workspace.save({
                             addMaterialUse(ConsumoMaterialEntity(unidadTrabajoId = projectId, materialId = selected.id, cantidad = amount,
                                 precioUnitarioAplicado = selected.precioUnitario, fecha = date))
-                        }) { adding = false }
+                        }) { adding = false; onFlowFinished() }
                     }
                 }) { Text("Guardar") }
             },
-            dismissButton = { TextButton(enabled = !saving, onClick = { adding = false }) { Text("Cancelar") } })
+            dismissButton = { TextButton(enabled = !saving, onClick = { adding = false; onFlowFinished() }) { Text("Cancelar") } })
     }
 }
