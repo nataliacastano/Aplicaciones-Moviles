@@ -1,5 +1,6 @@
 package com.example.gestorempresa.ui.advanced.forms
 
+import androidx.compose.ui.text.AnnotatedString
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.LocalDate
@@ -46,5 +47,22 @@ class DateTimeFieldsTest {
         assertNotNull(timeRangeError("16:00", "08:00"))
         assertNotNull(timeRangeError("08:00", "08:00"))
         assertNull(timeRangeError("08:00", ""))
+    }
+
+    @Test fun separatorCursorMappingKeepsInsertionPointsOnTheDigitBoundaries() {
+        val transformation = SeparatorTransformation(setOf(4, 6), '-')
+            .filter(AnnotatedString("20261130"))
+        assertEquals("2026-11-30", transformation.text.text)
+        assertEquals(5, transformation.offsetMapping.originalToTransformed(4))
+        assertEquals(8, transformation.offsetMapping.originalToTransformed(6))
+        assertEquals(4, transformation.offsetMapping.transformedToOriginal(5))
+        assertEquals(6, transformation.offsetMapping.transformedToOriginal(8))
+    }
+
+    @Test fun separatorMappingDoesNotAddTrailingSpacesOrDashesForIncompleteValues() {
+        val transformation = SeparatorTransformation(setOf(4, 8), ' ')
+            .filter(AnnotatedString("1234"))
+        assertEquals("1234", transformation.text.text)
+        assertEquals(4, transformation.offsetMapping.originalToTransformed(4))
     }
 }

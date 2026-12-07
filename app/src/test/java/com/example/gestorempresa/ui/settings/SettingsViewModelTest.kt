@@ -54,7 +54,7 @@ class SettingsViewModelTest {
 
     @Test fun cambioDePasswordInformaDelCorreoEnviado() = runTest {
         viewModel.solicitarCambioPassword()
-        assertEquals("Te hemos enviado un correo a juan@empresa.es para cambiar la contraseña.", viewModel.ui.value.mensaje)
+        assertEquals("Solicitud aceptada. Revisa el correo de juan@empresa.es y la carpeta de spam para cambiar la contraseña.", viewModel.ui.value.mensaje)
     }
 
     @Test fun cambioDePasswordSinConexionMuestraError() = runTest {

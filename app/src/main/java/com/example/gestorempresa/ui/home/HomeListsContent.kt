@@ -1,6 +1,8 @@
 package com.example.gestorempresa.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -13,6 +15,8 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.gestorempresa.data.local.HomeDatabase
+import com.example.gestorempresa.data.local.HomeSyncConflict
+import com.example.gestorempresa.data.local.HomeSyncStatus
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.ui.advanced.AdvancedDetailFooter
 import com.example.gestorempresa.ui.advanced.AdvancedDetailHeader
@@ -31,19 +35,25 @@ import com.example.gestorempresa.ui.navigation.MenuLateral
 import com.example.gestorempresa.ui.navigation.OpcionMenu
 import com.example.gestorempresa.domain.profile.PerfilAdministrador
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** El miembro 3 recibe tipo e id mediante onOpenDetails, sin duplicar sus pantallas. */
 @Composable
 fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     onOpenDetails: ((CatalogSelection) -> Unit)? = null, warnDays: Int = 15, resetHomeSignal: Int = 0, onNotifyNow: () -> Unit = {}, notifyExpiries: Boolean = true, notifyTasks: Boolean = true,
-    perfil: PerfilAdministrador? = null, menuUsuario: List<OpcionMenu> = emptyList(), onUserNavigation: ((String) -> Unit)? = null) {
+    perfil: PerfilAdministrador? = null, menuUsuario: List<OpcionMenu> = emptyList(), onUserNavigation: ((String) -> Unit)? = null,
+    syncStatus: HomeSyncStatus = HomeSyncStatus.SYNCED, syncUid: String? = null,
+    syncConflicts: List<HomeSyncConflict> = emptyList(), onRestoreConflict: (String) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     val companyId = session.empresa.id
     val owner = remember(companyId, session.usuario.id) {
         object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
     }
     DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-    val dao = remember(companyId) { HomeDatabase.forCompany(context, companyId).homeDao() }
+    val homeDatabase = remember(companyId) { HomeDatabase.forCompany(context, companyId) }
+    val dao = remember(homeDatabase) { homeDatabase.homeDao() }
     // Fotos y documentos de la empresa (funciones avanzadas).
     val storage = remember(companyId) { AttachmentStorage(context, companyId) }
     LaunchedEffect(Unit) { AttachmentStorage.cleanTemporaryFiles(context) }
@@ -70,6 +80,8 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var selectedDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var deletingItem by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var notice by remember { mutableStateOf<HomeAlert?>(null) }
+    var showConflicts by remember { mutableStateOf(false) }
+    var conflictToRestore by remember { mutableStateOf<HomeSyncConflict?>(null) }
     var viewingAttachmentId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var pickingLocationId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     // Conserva la posición de la ficha al volver del visor de documentos o del selector de ubicación.
@@ -158,6 +170,33 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         ) {
             Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column {
+                    if (syncStatus == HomeSyncStatus.PENDING && syncUid != null) {
+                        Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+                            Text("Cambios guardados en este móvil; la sincronización está pendiente.",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (syncUid == null) {
+                        Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Text("Esta cuenta no está vinculada a la nube. Los datos se guardan solo en este dispositivo.",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    if (syncConflicts.isNotEmpty() && syncUid != null) {
+                        Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("${syncConflicts.size} cambio${if (syncConflicts.size == 1) "" else "s"} en conflicto",
+                                    modifier = Modifier.weight(1f).alignByBaseline(),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { showConflicts = true }) { Text("Revisar") }
+                            }
+                        }
+                    }
                     if (showMenu) {
                         BarraSuperior(
                             titulo = homeMenuTitle(destination),
@@ -289,5 +328,67 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                 dismissButton = { TextButton(enabled = !saving, onClick = { deletingItem = null; workspace.saveError.value = null }) { Text("Cancelar") } }
             )
         }
+        if (showConflicts) {
+            AlertDialog(
+                onDismissRequest = { showConflicts = false },
+                title = { Text("Cambios en conflicto") },
+                text = {
+                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        Text("Si dos móviles modifican el mismo registro a la vez, se conserva aquí la versión que no quedó activa.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(12.dp))
+                        syncConflicts.forEach { conflict ->
+                            val name = remember(conflict) { conflict.displayName() }
+                            Text(name, style = MaterialTheme.typography.titleSmall)
+                            Text("Versión guardada de ${conflict.kind.displayKind()}",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall)
+                            TextButton(onClick = { conflictToRestore = conflict }) { Text("Restaurar esta versión") }
+                            HorizontalDivider()
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showConflicts = false }) { Text("Cerrar") } }
+            )
+        }
+        conflictToRestore?.let { conflict ->
+            AlertDialog(
+                onDismissRequest = { conflictToRestore = null },
+                title = { Text("¿Restaurar esta versión?") },
+                text = { Text("La versión guardada de ${conflict.displayName()} pasará a ser la versión compartida en los dispositivos.") },
+                confirmButton = {
+                    Button(onClick = {
+                        onRestoreConflict(conflict.id)
+                        conflictToRestore = null
+                        showConflicts = false
+                    }) { Text("Restaurar") }
+                },
+                dismissButton = { TextButton(onClick = { conflictToRestore = null }) { Text("Cancelar") } }
+            )
+        }
     }
+}
+
+private fun HomeSyncConflict.displayName(): String = runCatching {
+    val fields = Json.parseToJsonElement(payload).jsonObject
+    val first = listOf("nombre", "nombreEmpresa", "nombreComercial", "titulo", "concept", "title")
+        .firstNotNullOfOrNull { key -> fields[key]?.jsonPrimitive?.content?.takeIf(String::isNotBlank) }
+    val surname = fields["apellidos"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+    listOfNotNull(first, surname).joinToString(" ").ifBlank { "Registro" }
+}.getOrDefault("Registro")
+
+private fun String.displayKind(): String = when (this) {
+    "employee" -> "empleado"
+    "project" -> "servicio o proyecto"
+    "movement" -> "movimiento económico"
+    "subcontractor" -> "subcontratado"
+    "supplier" -> "proveedor"
+    "material" -> "material"
+    "hours" -> "registro de horas"
+    "assignment" -> "asignación"
+    "obligation" -> "aviso"
+    "task" -> "tarea"
+    "materialUse" -> "consumo de material"
+    "workerMeta", "zoneLocation" -> "zona laboral"
+    else -> "registro"
 }

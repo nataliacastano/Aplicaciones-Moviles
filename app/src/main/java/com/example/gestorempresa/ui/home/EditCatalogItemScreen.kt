@@ -33,6 +33,7 @@ import com.example.gestorempresa.data.local.entities.ProveedorEntity
 import com.example.gestorempresa.data.local.entities.SubcontratadoEntity
 import com.example.gestorempresa.data.local.entities.UnidadTrabajoEntity
 import com.example.gestorempresa.domain.phone.InternationalPhones
+import com.example.gestorempresa.ui.advanced.map.AddressAutocompleteField
 import kotlinx.coroutines.launch
 
 @Composable
@@ -44,6 +45,8 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     var title by remember(selection) { mutableStateOf(project?.titulo ?: subcontractor?.nombreComercial ?: supplier?.nombreEmpresa ?: material?.nombreMaterial.orEmpty()) }
     var client by remember(selection) { mutableStateOf(project?.clienteNombre.orEmpty()) }
     var location by remember(selection) { mutableStateOf(project?.direccionUbicacion.orEmpty()) }
+    var locationLatitude by remember(selection) { mutableStateOf(project?.latitud) }
+    var locationLongitude by remember(selection) { mutableStateOf(project?.longitud) }
     var startDate by remember(selection) { mutableStateOf(project?.fechaInicio.orEmpty()) }
     var endDate by remember(selection) { mutableStateOf(project?.fechaFin.orEmpty()) }
     var type by remember(selection) { mutableStateOf(project?.tipo ?: "SERVICIO") }
@@ -88,7 +91,16 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 ChoiceField("Tipo", type, listOf("SERVICIO", "PROYECTO"), !saving) { type = it }
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
                 if (type == "PROYECTO") EntryField("Cliente (opcional)", client, { client = it }, !saving)
-                EntryField("Ubicación o dirección *", location, { location = it }, !saving)
+                AddressAutocompleteField(location, { typed ->
+                    location = typed
+                    locationLatitude = null
+                    locationLongitude = null
+                }, { suggestion ->
+                    location = suggestion.fullAddress
+                    locationLatitude = suggestion.latitude
+                    locationLongitude = suggestion.longitude
+                }, label = "Ubicación o dirección *", enabled = !saving,
+                    verified = locationLatitude != null && locationLongitude != null)
                 DateEntryField(if (type == "SERVICIO") "Fecha de apertura (AAAA-MM-DD) *" else "Fecha de inicio (AAAA-MM-DD) *", startDate, { startDate = it }, !saving, true)
                 if (type == "PROYECTO") DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, endDate.isNotBlank())
             }
@@ -139,7 +151,8 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 CatalogKind.PROJECTS -> {
                     if (title.isBlank() || location.isBlank() || !validDate(startDate) || (type == "PROYECTO" && endDate.isNotBlank() && (!validDate(endDate) || endDate < startDate))) error = "Revisa el nombre, la ubicación y las fechas."
                     else vm.save({ updateProject(project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = if (type == "PROYECTO") client.trim() else "",
-                        direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null)) }, onBack)
+                        direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
+                        latitud = locationLatitude, longitud = locationLongitude)) }, onBack)
                 }
                 CatalogKind.SUBCONTRACTORS -> {
                     attemptedPhoneSave = true

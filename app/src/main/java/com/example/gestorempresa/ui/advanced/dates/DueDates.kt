@@ -4,6 +4,7 @@ import com.example.gestorempresa.ui.advanced.documents.categoryLabel
 import com.example.gestorempresa.ui.home.CatalogKind
 import com.example.gestorempresa.ui.home.CatalogSelection
 import com.example.gestorempresa.ui.home.HomeWorkspaceState
+import com.example.gestorempresa.ui.home.normalizedSearch
 import java.time.LocalDate
 
 /** Tipo de fecha que se controla. [isExpiry] indica si es un vencimiento (caduca) o una fecha programada. */
@@ -56,7 +57,12 @@ fun HomeWorkspaceState.dueItems(): List<DueItem> {
         val kind = when (o.kind) { "MEDICO" -> DueKind.MEDICO; "CURSO" -> DueKind.CURSO; else -> DueKind.DOCUMENTO }
         items += DueItem(date, kind, o.title, workerName(o.workerKind, o.workerId), o.resolved, workerTarget(o.workerKind, o.workerId))
     }
-    attachments.forEach { file ->
+    attachments.filter { file ->
+        file.type == "DOCUMENTO" && obligations.none { obligation ->
+            !obligation.resolved && obligation.workerKind == file.ownerKind && obligation.workerId == file.ownerId &&
+                obligation.title.normalizedSearch() == file.name.normalizedSearch() && obligation.dueDate == file.expiresAt
+        }
+    }.forEach { file ->
         val date = parse(file.expiresAt) ?: return@forEach
         val target = when (file.ownerKind) {
             "EMPLEADO", "SUBCONTRATADO" -> workerTarget(file.ownerKind, file.ownerId)

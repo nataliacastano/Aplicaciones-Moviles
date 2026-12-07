@@ -17,7 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.data.local.HomeMovement
@@ -25,6 +27,10 @@ import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.data.local.entities.*
 import com.example.gestorempresa.domain.phone.InternationalPhones
+import com.example.gestorempresa.ui.advanced.forms.DateField
+import com.example.gestorempresa.ui.advanced.forms.SeparatorTransformation
+import com.example.gestorempresa.ui.advanced.forms.parseDate
+import com.example.gestorempresa.ui.advanced.map.AddressAutocompleteField
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDate
@@ -36,9 +42,7 @@ internal fun moneyCents(text: String): Long? = try {
     BigDecimal(text.trim().replace(',', '.')).setScale(2, RoundingMode.UNNECESSARY)
         .movePointRight(2).longValueExact().takeIf { it > 0 && it <= 100_000_000_000L }
 } catch (_: Exception) { null }
-internal fun validDate(value: String): Boolean = try {
-    value.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) && LocalDate.parse(value).toString() == value
-} catch (_: Exception) { false }
+internal fun validDate(value: String): Boolean = parseDate(value) != null
 
 internal fun spanishDniError(value: String): String? {
     val normalized = value.trim().uppercase().replace(" ", "")
@@ -53,12 +57,6 @@ internal fun spanishDniError(value: String): String? {
 
 internal fun validSpanishDni(value: String): Boolean = spanishDniError(value) == null
 
-private fun formatSsn(value: String): String = value.filter { it.isDigit() }.take(12).chunked(4).joinToString(" ")
-private fun formatDateDigits(value: String): String {
-    val digits = value.filter { it.isDigit() }.take(8)
-    return when { digits.length <= 4 -> digits; digits.length <= 6 -> "${digits.take(4)}-${digits.drop(4)}"; else -> "${digits.take(4)}-${digits.substring(4, 6)}-${digits.drop(6)}" }
-}
-
 @Composable
 fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspaceState, onBack: () -> Unit,
     editingEmployee: EmpleadoEntity? = null, storage: AttachmentStorage? = null) {
@@ -70,6 +68,10 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         var dni by rememberSaveable { mutableStateOf(editingEmployee?.dni.orEmpty()) }
         val dniError = spanishDniError(dni)
         var socialSecurity by rememberSaveable { mutableStateOf(editingEmployee?.numeroSeguridadSocial.orEmpty().filter { it.isDigit() }.take(12)) }
+        var ssnField by remember(editingEmployee?.id) { mutableStateOf(TextFieldValue(socialSecurity)) }
+        LaunchedEffect(socialSecurity) {
+            if (ssnField.text != socialSecurity) ssnField = TextFieldValue(socialSecurity, TextRange(socialSecurity.length))
+        }
         var residence by rememberSaveable { mutableStateOf(editingEmployee?.lugarResidencia.orEmpty()) }
         var address by rememberSaveable { mutableStateOf(editingEmployee?.direccionPersonal.orEmpty()) }
         var salary by rememberSaveable { mutableStateOf(editingEmployee?.salarioBase?.takeIf { it > 0 }?.toString().orEmpty()) }
@@ -79,6 +81,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         var email by rememberSaveable { mutableStateOf(editingEmployee?.email.orEmpty()) }
         var client by rememberSaveable { mutableStateOf("") }
         var location by rememberSaveable { mutableStateOf("") }
+        var locationLatitude by rememberSaveable { mutableStateOf<Double?>(null) }
+        var locationLongitude by rememberSaveable { mutableStateOf<Double?>(null) }
         var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
         var endDate by rememberSaveable { mutableStateOf("") }
         var amount by rememberSaveable { mutableStateOf("") }
@@ -143,14 +147,21 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                     Modifier.focusRequester(phoneFocus).bringIntoViewRequester(phoneBringIntoView))
                 EntryField("Correo electrónico *", email, { email = it }, !saving)
                 EntryField("Salario base mensual (€) *", salary, { salary = it }, !saving)
-                OutlinedTextField(value = formatSsn(socialSecurity), onValueChange = { socialSecurity = it.filter { c -> c.isDigit() }.take(12) },
+                OutlinedTextField(value = ssnField, onValueChange = { next ->
+                    val digits = next.text.filter(Char::isDigit).take(12)
+                    fun mapped(offset: Int) = next.text.take(offset.coerceIn(0, next.text.length)).count(Char::isDigit).coerceAtMost(digits.length)
+                    ssnField = TextFieldValue(digits, TextRange(mapped(next.selection.start), mapped(next.selection.end)))
+                    socialSecurity = digits
+                },
                     label = { Text("Nº de Seguridad Social *") }, placeholder = { Text("0000 0000 0000") }, singleLine = true,
                     enabled = !saving, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    visualTransformation = SeparatorTransformation(setOf(4, 8), ' '),
                     isError = socialSecurity.length != 12,
                     supportingText = { if (socialSecurity.length != 12) Text("Debe contener exactamente 12 dígitos.") },
                     modifier = Modifier.fillMaxWidth())
                 EntryField("Lugar de residencia *", residence, { residence = it }, !saving)
-                EntryField("Dirección personal *", address, { address = it }, !saving)
+                AddressAutocompleteField(address, { address = it }, { suggestion -> address = suggestion.fullAddress },
+                    label = "Dirección personal *", enabled = !saving)
                 Text("Documentación laboral", style = MaterialTheme.typography.titleMedium)
                 Text("Adjunta contratos, certificados o documentación laboral en PDF. Puedes quitar archivos antes de guardar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EntryField("Tipo o descripción del documento", pendingDocumentName, { pendingDocumentName = it }, !saving)
@@ -168,7 +179,16 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 Text(if (type == "SERVICIO") "Servicio: actividad o trabajo concreto que realiza la empresa, como limpiar una peluquería cada semana." else "Proyecto: conjunto de trabajos relacionados que se desarrollan durante un periodo, como la reforma integral de un local.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
                 if (type == "PROYECTO") EntryField("Cliente (opcional)", client, { client = it }, !saving)
-                EntryField("Ubicación o dirección *", location, { location = it }, !saving)
+                AddressAutocompleteField(location, { typed ->
+                    location = typed
+                    locationLatitude = null
+                    locationLongitude = null
+                }, { suggestion ->
+                    location = suggestion.fullAddress
+                    locationLatitude = suggestion.latitude
+                    locationLongitude = suggestion.longitude
+                }, label = "Ubicación o dirección *", enabled = !saving,
+                    verified = locationLatitude != null && locationLongitude != null)
                 DateEntryField(if (type == "SERVICIO") "Fecha de inicio (AAAA-MM-DD) *" else "Fecha de inicio (AAAA-MM-DD) *", date, { date = it }, !saving, attemptedSave)
                 if (type == "PROYECTO") DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, attemptedSave && endDate.isNotBlank())
             } else {
@@ -236,7 +256,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                             else if (!validDate(date) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < date))) error = "Revisa las fechas; el fin no puede ser anterior al inicio."
                             else vm.save({ addProject(UnidadTrabajoEntity(titulo = title.trim(), tipo = type,
                                 clienteNombre = if (type == "PROYECTO") client.trim() else "", direccionUbicacion = location.trim(), fechaInicio = date,
-                                fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null)) }, onBack)
+                                fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
+                                latitud = locationLatitude, longitud = locationLongitude)) }, onBack)
                         }
                         else -> {
                             val p = projectId
@@ -314,16 +335,10 @@ private fun TradeSuggestionField(value: String, onChange: (String) -> Unit, prev
 
 @Composable
 internal fun DateEntryField(label: String, value: String, onChange: (String) -> Unit, enabled: Boolean, showError: Boolean = false) {
-    val invalid = (showError && value.isBlank()) || (value.isNotBlank() && !validDate(value))
-    OutlinedTextField(value = value, onValueChange = { input ->
-        val digits = input.filter { it.isDigit() }.take(8)
-        val oldDigits = value.filter { it.isDigit() }
-        val adjusted = if (input.length < value.length && digits.length == oldDigits.length) digits.dropLast(1) else digits
-        onChange(formatDateDigits(adjusted))
-    }, label = { Text(label) }, placeholder = { Text("AAAA-MM-DD") }, singleLine = true, enabled = enabled,
-        isError = invalid && showError,
-        supportingText = { if (invalid && showError) Text("Introduce una fecha real con formato AAAA-MM-DD.") },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+    val required = label.contains('*')
+    val cleanLabel = label.replace("*", "").replace(Regex("\\s*\\((?:AAAA-MM-DD|opcional[^)]*)\\)"), "").trim()
+    DateField(cleanLabel, value, onChange, modifier = Modifier.fillMaxWidth(), required = required,
+        enabled = enabled, showErrors = showError)
 }
 
 private fun validPersonName(value: String): Boolean = value.trim().matches(Regex("[\\p{L}][\\p{L} .'-]{0,99}"))

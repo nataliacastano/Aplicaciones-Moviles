@@ -5,9 +5,12 @@ import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.gestorempresa.data.local.entities.*
+import java.util.UUID
+import kotlinx.serialization.Serializable
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "movimientos")
+@Serializable
 data class HomeMovement(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val projectId: Long,
@@ -28,12 +31,24 @@ interface HomeDao {
     fun hours(): Flow<List<RegistroHorasEntity>>
     @Query("SELECT * FROM movimientos ORDER BY date DESC, id DESC")
     fun movements(): Flow<List<HomeMovement>>
-    @Insert suspend fun addEmployee(value: EmpleadoEntity): Long
+    @Insert suspend fun insertEmployee(value: EmpleadoEntity): Long
+    suspend fun addEmployee(value: EmpleadoEntity): Long = insertEmployee(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedEmployee(value: EmpleadoEntity)
+    @Query("DELETE FROM empleados WHERE id = :id") suspend fun removeSyncedEmployee(id: Long)
     @Update suspend fun updateEmployee(value: EmpleadoEntity)
-    @Insert suspend fun addProject(value: UnidadTrabajoEntity)
+    @Insert suspend fun insertProject(value: UnidadTrabajoEntity): Long
+    suspend fun addProject(value: UnidadTrabajoEntity): Long = insertProject(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedProject(value: UnidadTrabajoEntity)
+    @Query("DELETE FROM unidades_trabajo WHERE id = :id") suspend fun removeSyncedProject(id: Long)
     @Update suspend fun updateProject(value: UnidadTrabajoEntity)
-    @Insert suspend fun addHours(value: RegistroHorasEntity)
-    @Insert suspend fun addMovement(value: HomeMovement)
+    @Insert suspend fun insertHours(value: RegistroHorasEntity): Long
+    suspend fun addHours(value: RegistroHorasEntity): Long = insertHours(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedHours(value: RegistroHorasEntity)
+    @Query("DELETE FROM registros_horas WHERE id = :id") suspend fun removeSyncedHours(id: Long)
+    @Insert suspend fun insertMovement(value: HomeMovement): Long
+    suspend fun addMovement(value: HomeMovement): Long = insertMovement(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMovement(value: HomeMovement)
+    @Query("DELETE FROM movimientos WHERE id = :id") suspend fun removeSyncedMovement(id: Long)
     @Query("SELECT * FROM subcontratados ORDER BY nombreComercial")
     fun subcontractors(): Flow<List<SubcontratadoEntity>>
     @Query("SELECT * FROM proveedores ORDER BY nombreEmpresa")
@@ -48,22 +63,41 @@ interface HomeDao {
     fun obligations(): Flow<List<HomeObligation>>
     @Query("SELECT * FROM home_tasks ORDER BY dueDate, id")
     fun tasks(): Flow<List<HomeTask>>
-    @Insert suspend fun addSubcontractor(value: SubcontratadoEntity)
+    @Insert suspend fun insertSubcontractor(value: SubcontratadoEntity): Long
+    suspend fun addSubcontractor(value: SubcontratadoEntity): Long = insertSubcontractor(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedSubcontractor(value: SubcontratadoEntity)
+    @Query("DELETE FROM subcontratados WHERE id = :id") suspend fun removeSyncedSubcontractor(id: Long)
     @Update suspend fun updateSubcontractor(value: SubcontratadoEntity)
-    @Insert suspend fun addSupplier(value: ProveedorEntity)
+    @Insert suspend fun insertSupplier(value: ProveedorEntity): Long
+    suspend fun addSupplier(value: ProveedorEntity): Long = insertSupplier(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedSupplier(value: ProveedorEntity)
+    @Query("DELETE FROM proveedores WHERE id = :id") suspend fun removeSyncedSupplier(id: Long)
     @Update suspend fun updateSupplier(value: ProveedorEntity)
-    @Insert suspend fun addMaterial(value: MaterialEntity)
+    @Insert suspend fun insertMaterial(value: MaterialEntity): Long
+    suspend fun addMaterial(value: MaterialEntity): Long = insertMaterial(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMaterial(value: MaterialEntity)
+    @Query("DELETE FROM materiales WHERE id = :id") suspend fun removeSyncedMaterial(id: Long)
     @Update suspend fun updateMaterial(value: MaterialEntity)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun setWorkerMeta(value: HomeWorkerMeta)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedWorkerMeta(value: HomeWorkerMeta)
     @Query("DELETE FROM home_worker_meta WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
     suspend fun deleteWorkerZone(kind: String, workerId: Long, zone: String)
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun assign(value: HomeAssignment)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedAssignment(value: HomeAssignment)
     @Query("DELETE FROM home_assignments WHERE workerKind = :kind AND workerId = :workerId AND projectId = :projectId")
     suspend fun unassign(kind: String, workerId: Long, projectId: Long)
-    @Insert suspend fun addObligation(value: HomeObligation)
-    @Insert suspend fun addTask(value: HomeTask)
+    @Insert suspend fun insertObligation(value: HomeObligation): Long
+    suspend fun addObligation(value: HomeObligation): Long = insertObligation(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedObligation(value: HomeObligation)
+    @Query("DELETE FROM home_obligations WHERE id = :id") suspend fun removeSyncedObligation(id: Long)
+    @Insert suspend fun insertTask(value: HomeTask): Long
+    suspend fun addTask(value: HomeTask): Long = insertTask(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedTask(value: HomeTask)
+    @Query("DELETE FROM home_tasks WHERE id = :id") suspend fun removeSyncedTask(id: Long)
     @Query("SELECT * FROM empleados WHERE id = :id") fun employee(id: Long): Flow<EmpleadoEntity?>
+    @Query("SELECT * FROM empleados WHERE id = :id") suspend fun employeeOnce(id: Long): EmpleadoEntity?
     @Query("SELECT * FROM subcontratados WHERE id = :id") fun subcontractor(id: Long): Flow<SubcontratadoEntity?>
+    @Query("SELECT * FROM subcontratados WHERE id = :id") suspend fun subcontractorOnce(id: Long): SubcontratadoEntity?
     @Query("SELECT * FROM unidades_trabajo WHERE id = :id") fun project(id: Long): Flow<UnidadTrabajoEntity?>
     @Query("SELECT * FROM proveedores WHERE id = :id") fun supplier(id: Long): Flow<ProveedorEntity?>
     @Query("SELECT * FROM materiales WHERE id = :id") fun material(id: Long): Flow<MaterialEntity?>
@@ -125,20 +159,25 @@ interface HomeDao {
 
     // --- Funciones avanzadas (miembro 5): fotos, documentos, ubicación y consumo de materiales ---
     @Query("SELECT * FROM home_attachments ORDER BY createdAt DESC, id DESC") fun attachments(): Flow<List<HomeAttachment>>
-    @Insert suspend fun addAttachment(value: HomeAttachment): Long
+    @Insert suspend fun insertAttachment(value: HomeAttachment): Long
+    suspend fun addAttachment(value: HomeAttachment): Long = insertAttachment(value.withCloudId())
     @Query("DELETE FROM home_attachments WHERE id = :id") suspend fun deleteAttachment(id: Long)
     @Query("UPDATE home_attachments SET path = :path, mimeType = :mimeType WHERE id = :id")
     suspend fun updateAttachmentFile(id: Long, path: String, mimeType: String)
     @Query("DELETE FROM home_attachments WHERE ownerKind = :kind AND ownerId = :id") suspend fun deleteAttachmentsOf(kind: String, id: Long)
     @Query("SELECT * FROM consumos_materiales ORDER BY fecha DESC, id DESC") fun materialUses(): Flow<List<ConsumoMaterialEntity>>
-    @Insert suspend fun addMaterialUse(value: ConsumoMaterialEntity)
+    @Insert suspend fun insertMaterialUse(value: ConsumoMaterialEntity): Long
+    suspend fun addMaterialUse(value: ConsumoMaterialEntity): Long = insertMaterialUse(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMaterialUse(value: ConsumoMaterialEntity)
     @Query("DELETE FROM consumos_materiales WHERE id = :id") suspend fun deleteMaterialUse(id: Long)
+    @Query("DELETE FROM consumos_materiales WHERE id = :id") suspend fun removeSyncedMaterialUse(id: Long)
     @Query("UPDATE empleados SET fotoUrl = :path WHERE id = :id") suspend fun setEmployeePhoto(id: Long, path: String?)
     @Query("UPDATE subcontratados SET fotoUrl = :path WHERE id = :id") suspend fun setSubcontractorPhoto(id: Long, path: String?)
     @Query("UPDATE unidades_trabajo SET latitud = :latitude, longitud = :longitude WHERE id = :id")
     suspend fun setProjectLocation(id: Long, latitude: Double?, longitude: Double?)
     @Query("SELECT * FROM home_zone_locations") fun zoneLocations(): Flow<List<HomeZoneLocation>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun setZoneLocation(value: HomeZoneLocation)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedZoneLocation(value: HomeZoneLocation)
     @Query("DELETE FROM home_zone_locations WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
     suspend fun deleteZoneLocation(kind: String, workerId: Long, zone: String)
     @Query("DELETE FROM home_zone_locations WHERE workerKind = :kind AND workerId = :workerId")
@@ -154,6 +193,19 @@ interface HomeDao {
     @Query("UPDATE unidades_trabajo SET direccionUbicacion = :address, latitud = :latitude, longitud = :longitude WHERE id = :id")
     suspend fun setProjectAddressAndLocation(id: Long, address: String, latitude: Double, longitude: Double)
 }
+
+private fun cloudRecordId(): Long = (UUID.randomUUID().mostSignificantBits and Long.MAX_VALUE).coerceAtLeast(1L)
+private fun EmpleadoEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun UnidadTrabajoEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun RegistroHorasEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeMovement.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun SubcontratadoEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun ProveedorEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun MaterialEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeObligation.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeTask.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeAttachment.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun ConsumoMaterialEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 
 /** Almacén del módulo 2 por empresa; no modifica las tablas de autenticación.
  * No importa registros del almacén anterior porque carecen de empresa propietaria.

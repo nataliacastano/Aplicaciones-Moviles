@@ -152,6 +152,22 @@ class DueOverviewTest {
         val future = state.copy(tasks = listOf(HomeTask(2, "Futura", 1, "2027-01-01"))).dueItems().single { it.kind == DueKind.TAREA }
         assertEquals(DueStatus.PROGRAMADO, future.status(today, 15))
     }
+
+    @Test fun overviewDoesNotCountPhotoOrDuplicateDocumentSeparately() {
+        val date = today.plusDays(5).toString()
+        val state = HomeWorkspaceState(
+            obligations = listOf(HomeObligation(1, "DOCUMENTO", "Contrato", "EMPLEADO", 7, date)),
+            attachments = listOf(
+                HomeAttachment(1, "EMPLEADO", 7, "DOCUMENTO", "CONTRATO", "Contrato", "/contrato.pdf", "application/pdf", "2026-01-01", date),
+                HomeAttachment(2, "EMPLEADO", 7, "FOTO", "OTRO", "Foto", "/foto.jpg", "image/jpeg", "2026-01-01", date)
+            )
+        )
+
+        val overview = state.dueOverview(today, warnDays = 15)
+
+        assertEquals(listOf("Contrato"), overview.upcoming.map { it.title })
+        assertEquals(1, overview.bellCount)
+    }
 }
 
 class NotifyNowTest {
