@@ -47,6 +47,7 @@ fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: Att
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = onBack) { Text("Volver") }
             Text(file.name, style = MaterialTheme.typography.titleLarge)
+            if (file.description.isNotBlank()) Text(file.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("$ownerName · ${categoryLabel(file.category)}${file.expiresAt?.let { " · Caduca: $it" }.orEmpty()}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

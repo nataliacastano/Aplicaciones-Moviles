@@ -18,6 +18,9 @@ fun AlertsSection(
     onAlertClick: (HomeAlert) -> Unit = {},
     onOpenAll: () -> Unit = {}
 ) {
+    val prioritarias = alertas.sortedWith(compareByDescending<HomeAlert> { it.urgente }.thenBy { it.titulo }).take(3)
+    val vencidas = alertas.count { it.urgente }
+    val proximas = alertas.size - vencidas
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -27,17 +30,20 @@ fun AlertsSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "AVISOS Y VENCIMIENTOS",
+                text = "AVISOS PRIORITARIOS",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             TextButton(onClick = onOpenAll) {
-                Text("🔔 ${alertas.size}", style = MaterialTheme.typography.labelMedium,
+                Text("Ver todos · ${alertas.size}", style = MaterialTheme.typography.labelMedium,
                     color = if (alertas.any { it.urgente }) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         }
+
+        if (alertas.isNotEmpty()) Text("$vencidas vencidos · $proximas próximos o pendientes",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         if (alertas.isEmpty()) {
             Text(
@@ -46,11 +52,14 @@ fun AlertsSection(
                 style = MaterialTheme.typography.bodyMedium
             )
         } else {
-            alertas.forEach { alerta ->
+            prioritarias.forEach { alerta ->
                 AlertCard(
                     alerta = alerta,
                     onClick = { onAlertClick(alerta) }
                 )
+            }
+            if (alertas.size > prioritarias.size) TextButton(onClick = onOpenAll) {
+                Text("Ver ${alertas.size - prioritarias.size} avisos más")
             }
         }
     }
@@ -90,9 +99,10 @@ private fun AlertCard(
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
             Text(
-                text = "!",
+                text = if (alerta.urgente) "VENCIDO" else "PRÓXIMO",
                 color = colorAlerta,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelSmall
             )
 
             Column(

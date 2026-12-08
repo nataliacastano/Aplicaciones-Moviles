@@ -23,6 +23,9 @@ fun AdvancedShortcuts(onOpen: (String) -> Unit) {
                             Text(label, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
                         }
                     }
+        OutlinedButton(onClick = { onOpen("labor-calendar") }, modifier = Modifier.fillMaxWidth()) {
+            Text("🗓  Calendario laboral y turnos")
+        }
                 }
         }
     }

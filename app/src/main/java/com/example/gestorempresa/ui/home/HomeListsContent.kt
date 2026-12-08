@@ -84,6 +84,14 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var materialSupplierReturnToMaterial by rememberSaveable(companyId) { mutableStateOf(false) }
     var materialUsageReturnProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var materialUsageAutoSelectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var scheduleWorkerKind by rememberSaveable(companyId) { mutableStateOf<String?>(null) }
+    var scheduleWorkerId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var scheduleProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var scheduleReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
+    var movementInitialProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var movementInitialIncome by rememberSaveable(companyId) { mutableStateOf<Boolean?>(null) }
+    var movementReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
+    var editingMovementId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var selectedDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var deletingItem by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var notice by remember { mutableStateOf<HomeAlert?>(null) }
@@ -117,6 +125,24 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     fun goBack() {
         if (viewingAttachmentId != null) { viewingAttachmentId = null; return }
         if (pickingLocationId != null) { pickingLocationId = null; return }
+        if (destination == "movement" && movementReturnDetail != null) {
+            val returnDetail = movementReturnDetail!!
+            movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; editingMovementId = null
+            if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+            destination = returnDetail.kind.name; selectedDetail = returnDetail
+            return
+        }
+        if (destination == "labor-calendar") {
+            val returnDetail = scheduleReturnDetail
+            scheduleReturnDetail = null
+            scheduleWorkerKind = null; scheduleWorkerId = null; scheduleProjectId = null
+            if (returnDetail != null) {
+                if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = returnDetail.kind.name
+                selectedDetail = returnDetail
+                return
+            }
+        }
         if (destination == "supplier-new" && materialSupplierReturnToMaterial) {
             materialSupplierReturnToMaterial = false
             selectedDetail = null
@@ -170,7 +196,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     // La barra y el menú solo se muestran en las secciones principales, no en formularios ni detalles.
     val overlay = viewingAttachmentId != null || pickingLocationId != null
     val showMenu = !overlay && selectedDetail == null && (destination == "home" || kind != null || activity ||
-        destination in listOf("messaging", "map", "stats", "calendar"))
+        destination in listOf("messaging", "map", "stats", "calendar", "labor-calendar"))
     LaunchedEffect(resetHomeSignal) {
         if (resetHomeSignal > 0) {
             destination = "home"
@@ -243,7 +269,11 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 val file = state.attachments.firstOrNull { it.id == viewingAttachmentId }
                                 if (file == null) LaunchedEffect(Unit) { viewingAttachmentId = null }
                                 else AttachmentViewerScreen(file, state.attachmentOwnerName(file), storage, onBack = { viewingAttachmentId = null },
-                                    onDelete = { workspace.save({ deleteAttachment(file.id); storage.delete(file.path) }) { viewingAttachmentId = null } })
+                                    onDelete = { workspace.save({
+                                        if (file.ownerKind == "PROYECTO" && file.type == "FOTO") deleteProjectPhoto(file.ownerId, file.id)
+                                        else deleteAttachment(file.id)
+                                        storage.delete(file.path)
+                                    }) { viewingAttachmentId = null } })
                             }
                             pickingLocationId != null -> {
                                 val project = state.projects.firstOrNull { it.id == pickingLocationId }
@@ -258,7 +288,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 listState = detailListState,
                                 header = { AdvancedDetailHeader(selectedDetail!!, state, workspace, storage, templates) },
                                 footer = {
-                                    AdvancedDetailFooter(selectedDetail!!, state, workspace, storage, session.empresa.nombre,
+                                AdvancedDetailFooter(selectedDetail!!, state, workspace, storage, session.empresa.nombre,
                                         onOpenAttachment = { viewingAttachmentId = it.id },
                                         onOpenMap = { selectedDetail = null; navigate("map") },
                                         onPickLocation = { pickingLocationId = it },
@@ -273,11 +303,26 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         onMaterialUseFlowFinished = {
                                             materialUsageReturnProjectId = null
                                             materialUsageAutoSelectId = null
+                                        },
+                                        onAddProjectMovement = { projectId, income ->
+                                            movementInitialProjectId = projectId
+                                            movementInitialIncome = income
+                                            movementReturnDetail = selectedDetail
+                                            selectedDetail = null
+                                            editingMovementId = null
+                                            navigate("movement")
                                         })
                                 },
                                 actions = {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         if (selectedDetail?.kind == CatalogKind.EMPLOYEES) {
+                                            OutlinedButton(onClick = {
+                                                scheduleReturnDetail = selectedDetail
+                                                scheduleWorkerKind = "EMPLEADO"
+                                                scheduleWorkerId = selectedDetail!!.id
+                                                scheduleProjectId = null
+                                                navigate("labor-calendar")
+                                            }) { Text("Horario laboral") }
                                             Button(onClick = {
                                                 editingEmployeeId = selectedDetail!!.id
                                                 editingFromDetailId = selectedDetail!!.id
@@ -285,6 +330,13 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                                 destination = "employee-edit"
                                             }) { Text("Editar empleado") }
                                         } else {
+                                            if (selectedDetail?.kind == CatalogKind.PROJECTS) OutlinedButton(onClick = {
+                                                scheduleReturnDetail = selectedDetail
+                                                scheduleWorkerKind = null
+                                                scheduleWorkerId = null
+                                                scheduleProjectId = selectedDetail!!.id
+                                                navigate("labor-calendar")
+                                            }) { Text("Asignar trabajador y horario") }
                                             Button(onClick = {
                                                 editingCatalogItem = selectedDetail
                                                 destination = "record-edit"
@@ -309,6 +361,13 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onPickLocation = { pickingLocationId = it })
                             destination == "stats" -> StatsScreen(state)
                             destination == "calendar" -> CalendarScreen(state, warnDays, onOpen = { selectedDetail = it }, onNotifyNow = onNotifyNow, templates = templates, includeExpiries = notifyExpiries, includeTasks = notifyTasks)
+                            destination == "labor-calendar" -> LaborCalendarScreen(state, workspace,
+                                initialWorker = scheduleWorkerKind?.let { kind -> scheduleWorkerId?.let { id -> kind to id } },
+                                initialProject = scheduleProjectId, onBack = { goBack() }, onRegisterHours = { navigate("daily") }, onOpenRecord = {
+                                    selectedDetail = it
+                                    destination = it.kind.name
+                                    scheduleReturnDetail = null
+                                })
                             kind != null -> CatalogScreen(kind, state, workspace, { navigate("home") }, ::navigate,
                                 onSelect = { selection -> if (onOpenDetails != null) onOpenDetails(selection) else selectedDetail = selection },
                                 onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") })
@@ -317,7 +376,11 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 formStateHolder.SaveableStateProvider(destination) {
                                     HomeEntryForm(destination, workspace, state, onBack = { goBack() },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
-                                        storage = storage)
+                                        storage = storage,
+                                        initialProjectId = movementInitialProjectId,
+                                        initialIncome = movementInitialIncome,
+                                        editingMovement = state.movements.firstOrNull { it.id == editingMovementId },
+                                        onEditMovement = { id -> editingMovementId = id })
                                 }
                             destination == "record-edit" && editingCatalogItem != null -> EditCatalogItemScreen(
                                 editingCatalogItem!!, state, workspace,

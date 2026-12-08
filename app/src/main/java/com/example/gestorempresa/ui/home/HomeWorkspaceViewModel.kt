@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.gestorempresa.data.local.*
 import com.example.gestorempresa.data.local.entities.*
+import com.example.gestorempresa.ui.advanced.stats.monthlyValues
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.YearMonth
 
 data class HomeWorkspaceState(
     val employees: List<EmpleadoEntity> = emptyList(),
@@ -21,7 +21,8 @@ data class HomeWorkspaceState(
     val workerMeta: List<HomeWorkerMeta> = emptyList(), val assignments: List<HomeAssignment> = emptyList(),
     val obligations: List<HomeObligation> = emptyList(), val tasks: List<HomeTask> = emptyList(),
     val attachments: List<HomeAttachment> = emptyList(), val materialUses: List<ConsumoMaterialEntity> = emptyList(),
-    val zoneLocations: List<HomeZoneLocation> = emptyList()
+    val zoneLocations: List<HomeZoneLocation> = emptyList(), val shifts: List<HomeShift> = emptyList(), val weeklyTimes: List<HomeWeeklyTime> = emptyList(),
+    val projectBudgets: List<HomeProjectBudget> = emptyList()
 ) {
     fun workerName(kind: String, id: Long): String = if (kind == "EMPLEADO")
         employees.firstOrNull { it.id == id }?.let { "${it.nombre} ${it.apellidos}" } ?: "Empleado"
@@ -37,7 +38,7 @@ data class HomeWorkspaceState(
     }
 
     fun summary(name: String, company: String, today: LocalDate = LocalDate.now(), warnDays: Int = 15): HomeUiState {
-        val monthly = movements.filter { it.date.startsWith(YearMonth.from(today).toString()) }
+        val monthly = monthlyValues(1, today).single()
         val projectAlerts = projects.filter {
             it.estado != "FINALIZADO" && it.fechaFin != null && validDate(it.fechaFin) && it.fechaFin <= today.plusDays(warnDays.toLong()).toString()
         }.map { project -> HomeAlert(0, project.titulo,
@@ -71,8 +72,8 @@ data class HomeWorkspaceState(
             empleados = employees.count { it.activo }, subcontratados = subcontractors.count { it.activo },
             totalObras = projects.size, serviciosActivos = projects.count { it.estado == "ACTIVO" }, obrasActivas = projects.count { it.estado == "ACTIVO" },
             trabajadoresEnCampo = hours.filter { it.fecha == today.toString() }.mapNotNull { it.empleadoId }.distinct().size,
-            ingresos = monthly.filter { it.income }.sumOf { it.amountCents } / 100.0,
-            gastos = monthly.filter { !it.income }.sumOf { it.amountCents } / 100.0,
+            ingresos = monthly.income,
+            gastos = monthly.expenses,
             listaAlertas = warnings, alertas = warnings.size, isLoading = loading, error = error,
             documentosPendientes = obligations.count { !it.resolved && it.kind == "DOCUMENTO" },
             cursosProximos = due.count { it.kind == "CURSO" }, medicosProximos = due.count { it.kind == "MEDICO" },
@@ -95,13 +96,16 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
         mutableState.update { it.copy(loading = true, error = null) }
         observation = viewModelScope.launch {
             val core = combine(dao.employees(), dao.projects(), dao.hours(), dao.movements()) { e, p, h, m -> HomeWorkspaceState(e, p, h, m, loading = false) }
-            val catalogs = combine(dao.subcontractors(), dao.suppliers(), dao.materials(), dao.workerMeta(), dao.zoneLocations()) { s, p, m, z, g ->
+            val catalogBase = combine(dao.subcontractors(), dao.suppliers(), dao.materials(), dao.workerMeta(), dao.zoneLocations()) { s, p, m, z, g ->
                 HomeWorkspaceState(subcontractors = s, suppliers = p, materials = m, workerMeta = z, zoneLocations = g) }
-            val activity = combine(dao.assignments(), dao.obligations(), dao.tasks(), dao.attachments(), dao.materialUses()) { a, o, t, f, u ->
+            val catalogs = combine(catalogBase, dao.projectBudgets()) { catalog, budgets -> catalog.copy(projectBudgets = budgets) }
+            val activityBase = combine(dao.assignments(), dao.obligations(), dao.tasks(), dao.attachments(), dao.materialUses()) { a, o, t, f, u ->
                 HomeWorkspaceState(assignments = a, obligations = o, tasks = t, attachments = f, materialUses = u) }
+            val planning = combine(dao.shifts(), dao.weeklyTimes()) { shifts, weekly -> shifts to weekly }
+            val activity = combine(activityBase, planning) { base, plan -> base.copy(shifts = plan.first, weeklyTimes = plan.second) }
             combine(core, catalogs, activity) { c, l, a -> c.copy(subcontractors = l.subcontractors, suppliers = l.suppliers,
                 materials = l.materials, workerMeta = l.workerMeta, zoneLocations = l.zoneLocations, assignments = a.assignments, obligations = a.obligations, tasks = a.tasks,
-                attachments = a.attachments, materialUses = a.materialUses) }
+                attachments = a.attachments, materialUses = a.materialUses, projectBudgets = l.projectBudgets) }
                 .catch { emit(HomeWorkspaceState(loading = false, error = "No se han podido cargar los datos. Pulsa Reintentar.")) }
                 .collect { mutableState.value = it }
         }

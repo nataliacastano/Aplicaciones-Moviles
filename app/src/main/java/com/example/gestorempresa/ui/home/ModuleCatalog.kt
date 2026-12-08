@@ -56,7 +56,7 @@ fun HomeWorkspaceState.catalog(kind: CatalogKind): List<CatalogRow> {
         CatalogKind.PROJECTS -> projects.map { p -> CatalogRow(p.id, p.titulo, "${p.clienteNombre.ifBlank { "Sin cliente" }} · ${p.direccionUbicacion}",
             "${p.tipo} ${p.estado} ${p.fechaInicio} ${p.fechaFin.orEmpty()}", type = p.tipo, status = p.estado,
             zone = p.direccionUbicacion, startDate = p.fechaInicio, endDate = p.fechaFin,
-            photoPath = attachments.firstOrNull { it.ownerKind == "PROYECTO" && it.ownerId == p.id && it.type == "FOTO" }?.path) }
+            photoPath = attachments.firstOrNull { it.ownerKind == "PROYECTO" && it.ownerId == p.id && it.type == "FOTO" && it.category == "PORTADA" }?.path) }
         CatalogKind.SUPPLIERS -> suppliers.map { s -> CatalogRow(s.id, s.nombreEmpresa, s.personaContacto, "${s.cif} ${s.telefono} ${s.email}") }
         CatalogKind.MATERIALS -> materials.map { m ->
             val supplier = suppliers.firstOrNull { it.id == m.proveedorId }?.nombreEmpresa ?: "Proveedor no disponible"

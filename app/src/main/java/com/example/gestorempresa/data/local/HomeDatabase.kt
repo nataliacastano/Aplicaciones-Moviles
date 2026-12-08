@@ -18,8 +18,16 @@ data class HomeMovement(
     val amountCents: Long,
     val income: Boolean,
     val date: String,
-    @ColumnInfo(defaultValue = "'OTRO'") val category: String = "OTRO"
+    @ColumnInfo(defaultValue = "'OTRO'") val category: String = "OTRO",
+    @ColumnInfo(defaultValue = "'OPERACION'") val periodType: String = "OPERACION",
+    val periodStart: String? = null,
+    val periodEnd: String? = null,
+    @ColumnInfo(defaultValue = "''") val notes: String = ""
 )
+
+@Entity(tableName = "home_project_budgets")
+@Serializable
+data class HomeProjectBudget(@PrimaryKey val projectId: Long, val amountCents: Long, val notes: String = "")
 
 @Dao
 interface HomeDao {
@@ -31,6 +39,12 @@ interface HomeDao {
     fun hours(): Flow<List<RegistroHorasEntity>>
     @Query("SELECT * FROM movimientos ORDER BY date DESC, id DESC")
     fun movements(): Flow<List<HomeMovement>>
+    @Query("SELECT * FROM home_project_budgets")
+    fun projectBudgets(): Flow<List<HomeProjectBudget>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveProjectBudget(value: HomeProjectBudget)
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedProjectBudget(value: HomeProjectBudget)
+    @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun deleteProjectBudget(id: Long)
+    @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun removeSyncedProjectBudget(id: Long)
     @Insert suspend fun insertEmployee(value: EmpleadoEntity): Long
     suspend fun addEmployee(value: EmpleadoEntity): Long = insertEmployee(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedEmployee(value: EmpleadoEntity)
@@ -48,6 +62,8 @@ interface HomeDao {
     @Insert suspend fun insertMovement(value: HomeMovement): Long
     suspend fun addMovement(value: HomeMovement): Long = insertMovement(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMovement(value: HomeMovement)
+    @Update suspend fun updateMovement(value: HomeMovement)
+    @Query("DELETE FROM movimientos WHERE id = :id") suspend fun deleteMovement(id: Long)
     @Query("DELETE FROM movimientos WHERE id = :id") suspend fun removeSyncedMovement(id: Long)
     @Query("SELECT * FROM subcontratados ORDER BY nombreComercial")
     fun subcontractors(): Flow<List<SubcontratadoEntity>>
@@ -63,6 +79,10 @@ interface HomeDao {
     fun obligations(): Flow<List<HomeObligation>>
     @Query("SELECT * FROM home_tasks ORDER BY dueDate, id")
     fun tasks(): Flow<List<HomeTask>>
+    @Query("SELECT * FROM home_shifts ORDER BY startDate, startTime, id")
+    fun shifts(): Flow<List<HomeShift>>
+    @Query("SELECT * FROM home_weekly_times ORDER BY scheduleKind, dayOfWeek, startTime, id")
+    fun weeklyTimes(): Flow<List<HomeWeeklyTime>>
     @Insert suspend fun insertSubcontractor(value: SubcontratadoEntity): Long
     suspend fun addSubcontractor(value: SubcontratadoEntity): Long = insertSubcontractor(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedSubcontractor(value: SubcontratadoEntity)
@@ -94,6 +114,20 @@ interface HomeDao {
     suspend fun addTask(value: HomeTask): Long = insertTask(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedTask(value: HomeTask)
     @Query("DELETE FROM home_tasks WHERE id = :id") suspend fun removeSyncedTask(id: Long)
+    @Insert suspend fun insertShift(value: HomeShift): Long
+    suspend fun addShift(value: HomeShift): Long = insertShift(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedShift(value: HomeShift)
+    @Update suspend fun updateShift(value: HomeShift)
+    @Query("DELETE FROM home_shifts WHERE id = :id") suspend fun deleteShift(id: Long)
+    @Query("DELETE FROM home_shifts WHERE id = :id") suspend fun removeSyncedShift(id: Long)
+    @Insert suspend fun insertWeeklyTime(value: HomeWeeklyTime): Long
+    suspend fun addWeeklyTime(value: HomeWeeklyTime): Long = insertWeeklyTime(value.withCloudId())
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedWeeklyTime(value: HomeWeeklyTime)
+    @Update suspend fun updateWeeklyTime(value: HomeWeeklyTime)
+    @Query("DELETE FROM home_weekly_times WHERE id = :id") suspend fun deleteWeeklyTime(id: Long)
+    @Query("DELETE FROM home_weekly_times WHERE id = :id") suspend fun removeSyncedWeeklyTime(id: Long)
+    @Query("DELETE FROM home_weekly_times WHERE scheduleKind = 'HABITUAL' AND workerKind = :kind AND workerId = :id") suspend fun deleteWorkerWeeklyTimes(kind: String, id: Long)
+    @Query("DELETE FROM home_weekly_times WHERE scheduleKind = 'APERTURA' AND projectId = :id") suspend fun deleteProjectWeeklyTimes(id: Long)
     @Query("SELECT * FROM empleados WHERE id = :id") fun employee(id: Long): Flow<EmpleadoEntity?>
     @Query("SELECT * FROM empleados WHERE id = :id") suspend fun employeeOnce(id: Long): EmpleadoEntity?
     @Query("SELECT * FROM subcontratados WHERE id = :id") fun subcontractor(id: Long): Flow<SubcontratadoEntity?>
@@ -118,7 +152,7 @@ interface HomeDao {
     @Query("DELETE FROM home_assignments WHERE workerKind = 'EMPLEADO' AND workerId = :id") suspend fun deleteEmployeeAssignments(id: Long)
     @Query("DELETE FROM home_obligations WHERE workerKind = 'EMPLEADO' AND workerId = :id") suspend fun deleteEmployeeObligations(id: Long)
     @Transaction suspend fun deleteEmployeeAndHistory(id: Long) {
-        deleteEmployeeHours(id); deleteEmployeeMeta(id); deleteEmployeeAssignments(id); deleteEmployeeObligations(id)
+        deleteEmployeeHours(id); deleteEmployeeMeta(id); deleteEmployeeAssignments(id); deleteEmployeeObligations(id); deleteWorkerShifts("EMPLEADO", id); deleteWorkerWeeklyTimes("EMPLEADO", id)
         deleteAttachmentsOf("EMPLEADO", id); deleteZoneLocationsOf("EMPLEADO", id); deleteEmployee(id)
     }
 
@@ -128,7 +162,7 @@ interface HomeDao {
     @Query("DELETE FROM home_assignments WHERE workerKind = 'SUBCONTRATADO' AND workerId = :id") suspend fun deleteSubcontractorAssignments(id: Long)
     @Query("DELETE FROM home_obligations WHERE workerKind = 'SUBCONTRATADO' AND workerId = :id") suspend fun deleteSubcontractorObligations(id: Long)
     @Transaction suspend fun deleteSubcontractorAndHistory(id: Long) {
-        deleteSubcontractorHours(id); deleteSubcontractorMeta(id); deleteSubcontractorAssignments(id); deleteSubcontractorObligations(id)
+        deleteSubcontractorHours(id); deleteSubcontractorMeta(id); deleteSubcontractorAssignments(id); deleteSubcontractorObligations(id); deleteWorkerShifts("SUBCONTRATADO", id); deleteWorkerWeeklyTimes("SUBCONTRATADO", id)
         deleteAttachmentsOf("SUBCONTRATADO", id); deleteZoneLocationsOf("SUBCONTRATADO", id); deleteSubcontractor(id)
     }
 
@@ -148,22 +182,62 @@ interface HomeDao {
 
     @Query("DELETE FROM registros_horas WHERE unidadTrabajoId = :id") suspend fun deleteProjectHours(id: Long)
     @Query("DELETE FROM movimientos WHERE projectId = :id") suspend fun deleteProjectMovements(id: Long)
+    @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun deleteProjectBudget(id: Long)
     @Query("DELETE FROM home_assignments WHERE projectId = :id") suspend fun deleteProjectAssignments(id: Long)
     @Query("DELETE FROM home_tasks WHERE projectId = :id") suspend fun deleteProjectTasks(id: Long)
+    @Query("DELETE FROM home_shifts WHERE projectId = :id") suspend fun deleteProjectShifts(id: Long)
+    @Query("DELETE FROM home_shifts WHERE workerKind = :kind AND workerId = :id") suspend fun deleteWorkerShifts(kind: String, id: Long)
     @Query("DELETE FROM consumos_materiales WHERE unidadTrabajoId = :id") suspend fun deleteProjectMaterialUses(id: Long)
     @Query("DELETE FROM unidades_trabajo WHERE id = :id") suspend fun deleteProject(id: Long)
     @Transaction suspend fun deleteProjectAndHistory(id: Long) {
-        deleteProjectHours(id); deleteProjectMovements(id); deleteProjectAssignments(id); deleteProjectTasks(id)
+        deleteProjectHours(id); deleteProjectMovements(id); deleteProjectBudget(id); deleteProjectAssignments(id); deleteProjectTasks(id); deleteProjectShifts(id); deleteProjectWeeklyTimes(id)
         deleteProjectMaterialUses(id); deleteAttachmentsOf("PROYECTO", id); deleteProject(id)
     }
 
     // --- Funciones avanzadas (miembro 5): fotos, documentos, ubicación y consumo de materiales ---
     @Query("SELECT * FROM home_attachments ORDER BY createdAt DESC, id DESC") fun attachments(): Flow<List<HomeAttachment>>
+    @Query("SELECT * FROM home_attachments WHERE id = :id LIMIT 1") suspend fun attachmentOnce(id: Long): HomeAttachment?
     @Insert suspend fun insertAttachment(value: HomeAttachment): Long
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedAttachment(value: HomeAttachment)
     suspend fun addAttachment(value: HomeAttachment): Long = insertAttachment(value.withCloudId())
+    @Transaction suspend fun addProjectPhoto(value: HomeAttachment, cover: Boolean): Long {
+        if (cover) clearProjectCover(value.ownerId)
+        return addAttachment(value.copy(category = if (cover) "PORTADA" else "FOTO"))
+    }
     @Query("DELETE FROM home_attachments WHERE id = :id") suspend fun deleteAttachment(id: Long)
-    @Query("UPDATE home_attachments SET path = :path, mimeType = :mimeType WHERE id = :id")
-    suspend fun updateAttachmentFile(id: Long, path: String, mimeType: String)
+    @Query("DELETE FROM home_attachments WHERE id = :id") suspend fun removeSyncedAttachment(id: Long)
+    @Query("UPDATE home_attachments SET path = :path, mimeType = :mimeType, name = :name, remotePath = '' WHERE id = :id")
+    suspend fun updateAttachmentFile(id: Long, path: String, mimeType: String, name: String)
+    @Query("UPDATE home_attachments SET remotePath = :remotePath WHERE id = :id")
+    suspend fun updateAttachmentRemotePath(id: Long, remotePath: String)
+    @Query("UPDATE home_attachments SET name = :name, description = :description, category = :category WHERE id = :id")
+    suspend fun updateAttachmentDetails(id: Long, name: String, description: String, category: String)
+    @Query("UPDATE home_attachments SET category = 'FOTO' WHERE ownerKind = 'PROYECTO' AND ownerId = :projectId AND type = 'FOTO' AND category = 'PORTADA'")
+    suspend fun clearProjectCover(projectId: Long)
+    @Query("UPDATE home_attachments SET category = 'PORTADA' WHERE id = :photoId AND ownerKind = 'PROYECTO' AND ownerId = :projectId AND type = 'FOTO'")
+    suspend fun markProjectCover(projectId: Long, photoId: Long)
+    @Query("SELECT id FROM home_attachments WHERE ownerKind = 'PROYECTO' AND ownerId = :projectId AND type = 'FOTO' AND category = 'PORTADA' LIMIT 1")
+    suspend fun projectCoverId(projectId: Long): Long?
+    @Query("SELECT id FROM home_attachments WHERE ownerKind = 'PROYECTO' AND ownerId = :projectId AND type = 'FOTO' ORDER BY createdAt, id LIMIT 1")
+    suspend fun firstProjectPhotoId(projectId: Long): Long?
+    @Transaction suspend fun deleteProjectPhoto(projectId: Long, photoId: Long) {
+        deleteAttachment(photoId)
+        if (projectCoverId(projectId) == null) firstProjectPhotoId(projectId)?.let { markProjectCover(projectId, it) }
+    }
+    @Transaction suspend fun setProjectCover(projectId: Long, photoId: Long) {
+        clearProjectCover(projectId)
+        markProjectCover(projectId, photoId)
+    }
+    @Transaction suspend fun updateProjectPhotoDetails(projectId: Long, photoId: Long, name: String, description: String, category: String) {
+        if (category == "PORTADA") {
+            clearProjectCover(projectId)
+            updateAttachmentDetails(photoId, name, description, "PORTADA")
+        } else {
+            updateAttachmentDetails(photoId, name, description, category)
+            if (projectCoverId(projectId) == null) firstProjectPhotoId(projectId)?.let { markProjectCover(projectId, it) }
+        }
+    }
+    @Transaction suspend fun removeProjectCover(projectId: Long) { clearProjectCover(projectId) }
     @Query("DELETE FROM home_attachments WHERE ownerKind = :kind AND ownerId = :id") suspend fun deleteAttachmentsOf(kind: String, id: Long)
     @Query("SELECT * FROM consumos_materiales ORDER BY fecha DESC, id DESC") fun materialUses(): Flow<List<ConsumoMaterialEntity>>
     @Insert suspend fun insertMaterialUse(value: ConsumoMaterialEntity): Long
@@ -204,6 +278,8 @@ private fun ProveedorEntity.withCloudId() = if (id > 0) this else copy(id = clou
 private fun MaterialEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeObligation.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeTask.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeShift.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeWeeklyTime.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeAttachment.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun ConsumoMaterialEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 
@@ -211,10 +287,10 @@ private fun ConsumoMaterialEntity.withCloudId() = if (id > 0) this else copy(id 
  * No importa registros del almacén anterior porque carecen de empresa propietaria.
  * Coordinar este contrato con los demás módulos antes de su integración de datos.
  */
-@Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
+    @Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
     RegistroHorasEntity::class, HomeMovement::class, SubcontratadoEntity::class, ProveedorEntity::class,
     MaterialEntity::class, HomeWorkerMeta::class, HomeAssignment::class, HomeObligation::class,
-    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class], version = 6, exportSchema = true,
+    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class], version = 12, exportSchema = true,
     // 3 → 4 solo crea las tablas de adjuntos y de consumo de materiales (funciones avanzadas).
     // 5 → 6 crea la tabla de ubicaciones de las zonas laborales.
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 5, to = 6)])
@@ -226,7 +302,8 @@ abstract class HomeDatabase : RoomDatabase() {
             require(companyId > 0)
             return instances.getOrPut(companyId) {
                 Room.databaseBuilder(context.applicationContext, HomeDatabase::class.java,
-                    "home_empresa_$companyId.db").addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5).build()
+                    "home_empresa_$companyId.db").addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
+                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12).build()
             }
         }
     }
@@ -246,5 +323,46 @@ private val HOME_MIGRATION_4_5 = object : Migration(4, 5) {
         db.execSQL("INSERT OR IGNORE INTO home_worker_meta_new(workerKind, workerId, workZone) SELECT workerKind, workerId, workZone FROM home_worker_meta")
         db.execSQL("DROP TABLE home_worker_meta")
         db.execSQL("ALTER TABLE home_worker_meta_new RENAME TO home_worker_meta")
+    }
+}
+
+private val HOME_MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS home_shifts (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, workerKind TEXT NOT NULL, workerId INTEGER NOT NULL, projectId INTEGER NOT NULL, startDate TEXT NOT NULL, endDate TEXT NOT NULL, weekdays TEXT NOT NULL, startTime TEXT NOT NULL, endTime TEXT NOT NULL)")
+    }
+}
+
+private val HOME_MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS home_weekly_times (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, scheduleKind TEXT NOT NULL, workerKind TEXT NOT NULL, workerId INTEGER NOT NULL, projectId INTEGER NOT NULL, dayOfWeek INTEGER NOT NULL, startTime TEXT NOT NULL, endTime TEXT NOT NULL)")
+    }
+}
+
+private val HOME_MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS home_project_budgets (projectId INTEGER NOT NULL PRIMARY KEY, amountCents INTEGER NOT NULL, notes TEXT NOT NULL)")
+    }
+}
+
+private val HOME_MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN periodType TEXT NOT NULL DEFAULT 'OPERACION'")
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN periodStart TEXT")
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN periodEnd TEXT")
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+private val HOME_MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE home_attachments ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+        // Conserva como portada la primera foto que las versiones anteriores ya mostraban en listados.
+        db.execSQL("UPDATE home_attachments SET category = 'PORTADA' WHERE id IN (SELECT MIN(id) FROM home_attachments WHERE ownerKind = 'PROYECTO' AND type = 'FOTO' GROUP BY ownerId)")
+    }
+}
+
+private val HOME_MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE home_attachments ADD COLUMN remotePath TEXT NOT NULL DEFAULT ''")
     }
 }

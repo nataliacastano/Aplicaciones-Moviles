@@ -41,12 +41,12 @@ fun StatsScreen(state: HomeWorkspaceState, modifier: Modifier = Modifier) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatTile("Ingresos del mes", euros(current.income), Modifier.weight(1f), ChartColors.green)
-                StatTile("Gastos del mes", euros(current.expenses), Modifier.weight(1f), ChartColors.red)
+                StatTile("Costes y gastos del mes", euros(current.expenses), Modifier.weight(1f), ChartColors.red)
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatTile("Resultado del mes", signedEuros(current.result), Modifier.weight(1f),
+                StatTile("Resultado de gestión", signedEuros(current.result), Modifier.weight(1f),
                     if (current.result >= 0) ChartColors.green else ChartColors.red)
                 StatTile("Horas este mes", "%.1f h".format(current.hours), Modifier.weight(1f))
             }
@@ -58,7 +58,7 @@ fun StatsScreen(state: HomeWorkspaceState, modifier: Modifier = Modifier) {
             }
         }
         item {
-            ChartCard("Evolución económica", "Ingresos y gastos registrados por mes.") {
+            ChartCard("Evolución económica", "Cobros y costes de gestión por mes.") {
                 if (monthly.all { it.income == 0.0 && it.expenses == 0.0 }) EmptyChart("Registra ingresos o gastos para ver su evolución.")
                 else {
                     ChartLegend(listOf("Ingresos" to ChartColors.green, "Gastos" to ChartColors.red))
@@ -68,7 +68,7 @@ fun StatsScreen(state: HomeWorkspaceState, modifier: Modifier = Modifier) {
             }
         }
         item {
-            ChartCard("Resultado mensual", "Ingresos − gastos registrados de cada mes. Verde: positivo; rojo: negativo.") {
+            ChartCard("Resultado de gestión mensual", "Cobros − personal − materiales usados − otros gastos. No es un cálculo fiscal.") {
                 if (monthly.all { it.income == 0.0 && it.expenses == 0.0 }) EmptyChart("Sin ingresos ni gastos en este periodo.")
                 else ResultBars(labels, monthly.map { it.result }, ::signedEuros, description = "Resultado mensual")
             }
@@ -114,10 +114,10 @@ fun StatsScreen(state: HomeWorkspaceState, modifier: Modifier = Modifier) {
             }
         }
         item {
-            ChartCard("Cómo se calcula", "Para que ingresos y gastos no se mezclen ni se cuenten dos veces.") {
-                Text("• Resultado = ingresos − gastos registrados. Es el mismo cálculo que el balance de Inicio.\n" +
-                    "• Coste de personal = horas de los partes × tarifa. Coste de materiales = materiales usados × precio de ese día. " +
-                    "Son estimaciones y no se restan otra vez del resultado.\n" +
+            ChartCard("Cómo se calcula", "Los cobros, el presupuesto y los costes se muestran por separado.") {
+                Text("• Resultado de gestión = ingresos cobrados − personal − materiales usados − otros gastos. Es el mismo cálculo que Inicio y no es un resultado fiscal.\n" +
+                    "• El presupuesto acordado no se cuenta como ingreso: registra cada cobro, también si es parcial.\n" +
+                    "• Coste de personal = horas de los partes × tarifa. Coste de materiales = materiales usados × precio de ese día. Si se registran esos costes operativos, el movimiento de su categoría no se vuelve a sumar.\n" +
                     "• Si un resultado sale negativo sin motivo, revisa que los cobros estén registrados como «Ingreso» y no como «Gasto».",
                     style = MaterialTheme.typography.bodySmall)
             }

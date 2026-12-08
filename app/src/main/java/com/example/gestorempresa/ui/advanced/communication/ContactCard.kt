@@ -78,8 +78,10 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
     initialTemplate: String? = null, initialValues: Map<String, String> = emptyMap(), initialText: String? = null,
     initialChannel: Channel? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val available by templates.templates.collectAsState()
-    var templateTitle by rememberSaveable { mutableStateOf(initialTemplate?.takeIf { t -> available.any { it.title == t } } ?: available.first().title) }
+    val allTemplates by templates.templates.collectAsState()
+    val available = remember(contact.kind, allTemplates) { templatesForRecipient(contact.kind).map { base -> allTemplates.firstOrNull { it.title == base.title } ?: base } }
+    var templateTitle by rememberSaveable(contact.kind) { mutableStateOf(initialTemplate?.takeIf { t -> available.any { it.title == t } } ?: available.first().title) }
+    LaunchedEffect(available, templateTitle) { if (available.none { it.title == templateTitle }) templateTitle = available.first().title }
     val template = available.first { it.title == templateTitle }
     // Texto de ESTE mensaje: empieza como la plantilla; cambiarlo no modifica la plantilla guardada.
     var text by rememberSaveable(templateTitle) { mutableStateOf(initialText?.takeIf { templateTitle == initialTemplate } ?: template.text) }

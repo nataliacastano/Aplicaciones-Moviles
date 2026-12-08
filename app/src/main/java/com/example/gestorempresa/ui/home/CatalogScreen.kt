@@ -3,26 +3,19 @@ package com.example.gestorempresa.ui.home
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.produceState
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.example.gestorempresa.ui.advanced.media.decodeImage
+import com.example.gestorempresa.ui.advanced.media.LocalImage
+import com.example.gestorempresa.ui.advanced.media.PersonPlaceholder
 
 @Composable
 fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel,
@@ -35,7 +28,8 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
     val saveError by vm.saveError.collectAsStateWithLifecycle()
     val worker = kind == CatalogKind.EMPLOYEES || kind == CatalogKind.SUBCONTRACTORS
     var showFilters by rememberSaveable(kind) { mutableStateOf(false) }
-    val activeFilterCount = listOf(filter.query, filter.trade, filter.type, filter.status, filter.zone, filter.fromDate, filter.toDate)
+    var showSearch by rememberSaveable(kind) { mutableStateOf(false) }
+    val activeFilterCount = listOf(filter.trade, filter.type, filter.status, filter.zone, filter.fromDate, filter.toDate)
         .count { it.isNotBlank() } + (if (filter.projectId != null) 1 else 0) + (if (filter.supplierId != null) 1 else 0)
     val datesInvalid = (filter.fromDate.isNotEmpty() && !validDate(filter.fromDate)) ||
         (filter.toDate.isNotEmpty() && !validDate(filter.toDate)) ||
@@ -46,14 +40,20 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
         item { Text(kind.title, style = MaterialTheme.typography.headlineMedium) }
         item { Button(onClick = { onNavigate(kind.newRoute) }) { Text("+ Añadir") } }
         if (worker) item { OutlinedButton(onClick = { onNavigate("assignment") }) { Text("Zonas laborales") } }
-        item { OutlinedTextField(filter.query, { update(filter.copy(query = it)) }, label = { Text("Buscar en ${kind.title.lowercase()}") }, singleLine = true, modifier = Modifier.fillMaxWidth()) }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { showSearch = if (filter.query.isNotBlank()) true else !showSearch }) {
+                    Text(if (filter.query.isNotBlank()) "Búsqueda activa" else if (showSearch) "Ocultar búsqueda" else "Buscar")
+                }
                 OutlinedButton(onClick = { showFilters = !showFilters }) {
                     Text(if (showFilters) "Ocultar filtros" else "Filtros${if (activeFilterCount > 0) " · $activeFilterCount" else ""}")
                 }
-                if (filter != CatalogFilters()) TextButton(onClick = { update(CatalogFilters()) }) { Text("Limpiar") }
+                if (filter != CatalogFilters()) TextButton(onClick = { update(CatalogFilters()); showSearch = false; showFilters = false }) { Text("Limpiar") }
             }
+        }
+        if (showSearch || filter.query.isNotBlank()) item {
+            OutlinedTextField(filter.query, { update(filter.copy(query = it)) }, label = { Text("Buscar en ${kind.title.lowercase()}") },
+                singleLine = true, modifier = Modifier.fillMaxWidth())
         }
         if (filter != CatalogFilters()) item {
             Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -135,21 +135,11 @@ private fun ActiveFilter(label: String, onRemove: () -> Unit) {
 
 @Composable
 private fun CatalogPicture(row: CatalogRow, project: Boolean) {
-    var retryKey by remember(row.id, row.photoPath) { mutableIntStateOf(0) }
-    val result by produceState<Pair<Boolean, ImageBitmap?>>(initialValue = (row.photoPath == null) to null, row.photoPath, retryKey) {
-        value = if (row.photoPath == null) true to null else withContext(Dispatchers.IO) { true to decodeImage(row.photoPath, 256) }
-    }
     Surface(shape = if (project) RoundedCornerShape(12.dp) else CircleShape,
         color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(60.dp)) {
-        Box(contentAlignment = Alignment.Center) {
-            val bitmap = result.second
-            if (bitmap != null) Image(bitmap, row.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Text(row.title.split(" ").take(2).mapNotNull { it.firstOrNull() }.joinToString("").uppercase(),
-                color = MaterialTheme.colorScheme.onPrimaryContainer)
-            if (project && row.photoPath != null && result.first && result.second == null) {
-                TextButton(onClick = { retryKey++ }) { Text("↻") }
-            }
-        }
+        LocalImage(row.photoPath, row.title, Modifier.fillMaxSize(), maxSide = 256,
+            placeholder = if (project) ({ Box(contentAlignment = Alignment.Center) { Text("🏢", style = MaterialTheme.typography.titleLarge) } })
+                else ({ PersonPlaceholder(row.title.split(" ").take(2).mapNotNull { it.firstOrNull() }.joinToString("").uppercase()) }))
     }
 }
 

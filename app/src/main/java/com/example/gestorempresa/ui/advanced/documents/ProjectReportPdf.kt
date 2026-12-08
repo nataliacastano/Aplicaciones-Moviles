@@ -60,9 +60,13 @@ fun writeProjectReport(state: HomeWorkspaceState, projectId: Long, companyName: 
     writer.line("Coste de materiales", money(costs.materials))
     writer.line("Otros gastos (sin personal ni materiales)", money(costs.otherExpenses))
     writer.line("Coste estimado", money(costs.total), bold = true)
-    writer.line("Ingresos", money(costs.income))
-    writer.line("Gastos registrados", money(costs.registeredExpenses))
-    writer.line("Resultado (ingresos − gastos registrados)", signedMoney(costs.result), bold = true)
+    state.projectBudgets.firstOrNull { it.projectId == projectId }?.let { budget ->
+        writer.line("Presupuesto acordado (no es un cobro)", money(budget.amountCents / 100.0))
+        writer.line("Pendiente según presupuesto", money(maxOf(0.0, budget.amountCents / 100.0 - costs.income)))
+    }
+    writer.line("Ingresos cobrados", money(costs.income))
+    writer.line("Costes de gestión", money(costs.registeredExpenses))
+    writer.line("Resultado de gestión (no fiscal)", signedMoney(costs.result), bold = true)
     writer.line("Margen estimado (ingresos − coste estimado)", signedMoney(costs.estimatedMargin))
 
     writer.finish(output)

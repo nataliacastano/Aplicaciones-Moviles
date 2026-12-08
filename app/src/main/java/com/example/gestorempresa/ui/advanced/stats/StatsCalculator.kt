@@ -3,15 +3,16 @@ package com.example.gestorempresa.ui.advanced.stats
 import com.example.gestorempresa.ui.home.HomeWorkspaceState
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlin.math.max
 
 /** Categorías de gasto que ya se calculan a partir de horas y materiales usados. */
 val costCategoriesFromRecords = setOf("PERSONAL", "MATERIALES")
 
 /**
  * Economía de un servicio o proyecto. Hay dos lecturas distintas que NO se mezclan:
- * - Resultado real: ingresos − gastos registrados (lo que se ha cobrado y pagado).
- * - Coste estimado: horas × tarifa + materiales usados + otros gastos. Los gastos registrados de
- *   las categorías PERSONAL y MATERIALES no se suman otra vez porque ya están en horas y materiales.
+ * - Resultado de gestión: cobros − costes laborales, materiales y otros gastos.
+ * - Horas y materiales son costes operativos directos; movimientos de esas mismas categorías se
+ *   omiten si ya existen registros operativos del proyecto para no duplicarlos.
  */
 data class ProjectCosts(
     val projectId: Long,
@@ -25,14 +26,17 @@ data class ProjectCosts(
     val income: Double,
     val hours: Double,
     /** Todos los gastos registrados, de cualquier categoría. */
-    val registeredExpenses: Double = otherExpenses
+    val registeredExpenses: Double = otherExpenses,
+    /** Presupuesto acordado: no se suma a ingresos hasta registrar cobros. */
+    val budget: Double? = null
 ) {
     /** Coste estimado del servicio. */
     val total: Double get() = personnel + materials + otherExpenses
-    /** Resultado real: ingresos − gastos registrados. */
+    /** Resultado de gestión (no es un resultado fiscal): cobros − costes registrados/operativos. */
     val result: Double get() = income - registeredExpenses
     /** Margen estimado: ingresos − coste estimado. */
     val estimatedMargin: Double get() = income - total
+    val pendingIncome: Double? get() = budget?.let { max(0.0, it - income) }
 }
 
 /** Valores de un mes para los gráficos de evolución. */
@@ -45,24 +49,36 @@ data class MonthValues(
     val expenses: Double = 0.0,
     val income: Double = 0.0
 ) {
-    /** Resultado real del mes: ingresos − gastos registrados (igual que el balance de Inicio). */
+    /** Resultado de gestión mensual, igual que el balance de Inicio. */
     val result: Double get() = income - expenses
 }
 
 /** Coste de personal (horas × tarifa), materiales consumidos, gastos registrados e ingresos del proyecto. */
 fun HomeWorkspaceState.projectCosts(projectId: Long): ProjectCosts {
     val hoursOf = hours.filter { it.unidadTrabajoId == projectId }
+    val materialsOf = materialUses.filter { it.unidadTrabajoId == projectId }
     val moves = movements.filter { it.projectId == projectId }
     val expenses = moves.filter { !it.income }
+    fun monthOf(date: String): YearMonth? = try { YearMonth.parse(date.take(7)) } catch (_: Exception) { null }
+    val monthsWithHours = hoursOf.mapNotNull { monthOf(it.fecha) }.toSet()
+    val monthsWithMaterials = materialsOf.mapNotNull { monthOf(it.fecha) }.toSet()
+    val personnelCost = hoursOf.sumOf { it.horasTrabajadas * it.costeHoraAplicado }
+    val materialsCost = materialsOf.sumOf { it.cantidad * it.precioUnitarioAplicado }
+    val otherCost = expenses.filterNot { move ->
+        val month = monthOf(move.periodEnd ?: move.date)
+        move.category == "PERSONAL" && month in monthsWithHours ||
+            move.category == "MATERIALES" && month in monthsWithMaterials
+    }.sumOf { it.amountCents } / 100.0
     return ProjectCosts(
         projectId = projectId,
         title = projects.firstOrNull { it.id == projectId }?.titulo ?: "Servicio",
-        personnel = hoursOf.sumOf { it.horasTrabajadas * it.costeHoraAplicado },
-        materials = materialUses.filter { it.unidadTrabajoId == projectId }.sumOf { it.cantidad * it.precioUnitarioAplicado },
-        otherExpenses = expenses.filter { it.category !in costCategoriesFromRecords }.sumOf { it.amountCents } / 100.0,
+        personnel = personnelCost,
+        materials = materialsCost,
+        otherExpenses = otherCost,
         income = moves.filter { it.income }.sumOf { it.amountCents } / 100.0,
         hours = hoursOf.sumOf { it.horasTrabajadas },
-        registeredExpenses = expenses.sumOf { it.amountCents } / 100.0
+        registeredExpenses = personnelCost + materialsCost + otherCost,
+        budget = state.projectBudgets.firstOrNull { it.projectId == projectId }?.amountCents?.div(100.0)
     )
 }
 
@@ -77,13 +93,22 @@ fun HomeWorkspaceState.monthlyValues(months: Int, today: LocalDate = LocalDate.n
     fun monthOf(date: String): YearMonth? = try { YearMonth.parse(date.take(7)) } catch (_: Exception) { null }
     return range.map { month ->
         val h = hours.filter { monthOf(it.fecha) == month }
-        val m = movements.filter { monthOf(it.date) == month }
+        val materialEntries = materialUses.filter { monthOf(it.fecha) == month }
+        val m = movements.filter { monthOf(it.periodEnd ?: it.date) == month }
+        val hoursByProject = h.groupBy { it.unidadTrabajoId }
+        val materialsByProject = materialEntries.groupBy { it.unidadTrabajoId }
+        val personnelCost = h.sumOf { it.horasTrabajadas * it.costeHoraAplicado }
+        val materialCost = materialEntries.sumOf { it.cantidad * it.precioUnitarioAplicado }
+        val otherCashExpenses = m.filter { !it.income }.filterNot { move ->
+            move.category == "PERSONAL" && hoursByProject[move.projectId].orEmpty().isNotEmpty() ||
+                move.category == "MATERIALES" && materialsByProject[move.projectId].orEmpty().isNotEmpty()
+        }.sumOf { it.amountCents } / 100.0
         MonthValues(
             month = month,
             hours = h.sumOf { it.horasTrabajadas },
-            personnel = h.sumOf { it.horasTrabajadas * it.costeHoraAplicado },
-            materials = materialUses.filter { monthOf(it.fecha) == month }.sumOf { it.cantidad * it.precioUnitarioAplicado },
-            expenses = m.filter { !it.income }.sumOf { it.amountCents } / 100.0,
+            personnel = personnelCost,
+            materials = materialCost,
+            expenses = personnelCost + materialCost + otherCashExpenses,
             income = m.filter { it.income }.sumOf { it.amountCents } / 100.0
         )
     }

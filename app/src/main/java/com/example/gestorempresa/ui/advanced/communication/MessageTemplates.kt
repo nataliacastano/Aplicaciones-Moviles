@@ -20,8 +20,25 @@ val messageTemplates = listOf(
     MessageTemplate("Curso próximo a caducar", "Hola [NOMBRE], tu curso [CURSO] caduca el [FECHA]. Avísanos para organizar la renovación."),
     MessageTemplate("Documentación pendiente", "Hola [NOMBRE], necesitamos que nos entregues este documento: [DOCUMENTO]."),
     MessageTemplate("Cambio de horario", "Hola [NOMBRE], a partir del [FECHA] tu horario será de [HORA_INICIO] a [HORA_FIN]. ¿Puedes confirmarlo?"),
+    MessageTemplate("Cambio de lugar de trabajo", "Hola [NOMBRE], el [FECHA] trabajarás en [LUGAR]. El servicio asignado es [SERVICIO]."),
+    MessageTemplate("Registro de horas", "Hola [NOMBRE], por favor, confirma las horas realizadas en [SERVICIO] el [FECHA]."),
+    MessageTemplate("Renovación de documentación", "Hola [NOMBRE], necesitamos renovar esta documentación: [DOCUMENTO]. Envíanos la versión actualizada cuando puedas."),
+    MessageTemplate("Aviso de turno", "Hola [NOMBRE], te recordamos tu turno del [FECHA], de [HORA_INICIO] a [HORA_FIN], en [LUGAR]."),
+    MessageTemplate("Solicitud de presupuesto", "Buenos días. Nos gustaría solicitar un presupuesto para los siguientes productos o materiales: [MATERIALES]."),
+    MessageTemplate("Consultar disponibilidad", "Buenos días. ¿Disponéis actualmente de [MATERIAL]?"),
+    MessageTemplate("Realizar pedido", "Buenos días. Nos gustaría realizar un pedido de [CANTIDAD] unidades de [MATERIAL]."),
+    MessageTemplate("Consultar entrega", "Buenos días. ¿Podríais confirmarnos la fecha prevista de entrega del pedido [REFERENCIA]?"),
+    MessageTemplate("Solicitar factura", "Buenos días. Por favor, ¿podríais enviarnos la factura correspondiente al pedido [REFERENCIA]?"),
     MessageTemplate(CUSTOM_TEMPLATE, "")
 )
+
+private val supplierTemplateTitles = setOf("Solicitud de presupuesto", "Consultar disponibilidad", "Realizar pedido", "Consultar entrega", "Solicitar factura", CUSTOM_TEMPLATE)
+private val employeeTemplateTitles = setOf("Acudir a un lugar", "Asignación a un servicio", "Reconocimiento médico", "Curso próximo a caducar",
+    "Documentación pendiente", "Cambio de horario", "Cambio de lugar de trabajo", "Registro de horas", "Renovación de documentación", "Aviso de turno", CUSTOM_TEMPLATE)
+fun templatesForRecipient(kind: String): List<MessageTemplate> = when (kind) {
+    "PROVEEDOR" -> messageTemplates.filter { it.title in supplierTemplateTitles }
+    else -> messageTemplates.filter { it.title in employeeTemplateTitles }
+}
 
 /** Medio por el que se envía el mensaje. */
 enum class Channel(val label: String) { WHATSAPP("WhatsApp"), EMAIL("Email"), BOTH("WhatsApp + Email") }

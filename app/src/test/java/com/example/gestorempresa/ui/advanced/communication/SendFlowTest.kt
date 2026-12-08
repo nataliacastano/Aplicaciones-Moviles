@@ -31,6 +31,15 @@ class SendFlowTest {
 }
 
 class MessageFieldsTest {
+    @Test fun supplierTemplatesDoNotContainEmployeeOnlyMessages() {
+        val supplierTitles = templatesForRecipient("PROVEEDOR").map { it.title }.toSet()
+        assertTrue(supplierTitles.containsAll(setOf("Solicitud de presupuesto", "Consultar disponibilidad", "Realizar pedido", "Consultar entrega", "Solicitar factura", CUSTOM_TEMPLATE)))
+        assertFalse(supplierTitles.contains("Reconocimiento médico"))
+        assertFalse(supplierTitles.contains("Cambio de horario"))
+        assertTrue(templatesForRecipient("EMPLEADO").any { it.title == "Reconocimiento médico" })
+        assertFalse(templatesForRecipient("EMPLEADO").any { it.title == "Solicitud de presupuesto" })
+    }
+
     @Test fun validatesTimesDatesAndScheduleCoherence() {
         val keys = listOf("FECHA", "HORA_INICIO", "HORA_FIN")
         assertTrue(messageFieldErrors(mapOf("FECHA" to "2026-12-01", "HORA_INICIO" to "08:00", "HORA_FIN" to "16:30"), keys).isEmpty())

@@ -14,7 +14,7 @@ import androidx.compose.ui.unit.dp
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.data.media.PdfCheck
-import com.example.gestorempresa.data.media.checkPdf
+import com.example.gestorempresa.data.media.checkDocument
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import com.example.gestorempresa.ui.home.ChoiceField
@@ -47,24 +47,21 @@ fun categoriesFor(ownerKind: String): List<String> = when (ownerKind) {
     else -> listOf("CERTIFICADO", "FACTURA", "OTRO")
 }
 
-/** En empleados y subcontratados solo se admiten PDF (documentación laboral). */
-fun acceptsOnlyPdf(ownerKind: String): Boolean = ownerKind == "EMPLEADO" || ownerKind == "SUBCONTRATADO"
-
 /**
  * Tarjeta de documentación de una ficha: lista los documentos adjuntos y permite consultarlos,
  * sustituirlos, borrarlos y adjuntar nuevos con su fecha de caducidad.
- * En empleados y subcontratados el selector solo muestra PDF y se valida el contenido del archivo.
+ * El selector ofrece PDF/Word/Excel y valida el contenido real antes de copiarlo; las imágenes se rechazan.
  */
 @Composable
 fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, storage: AttachmentStorage,
     workspace: HomeWorkspaceViewModel, onOpen: (HomeAttachment) -> Unit, extraActions: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val pdfOnly = acceptsOnlyPdf(ownerKind)
     val documents = state.attachments.filter { it.ownerKind == ownerKind && it.ownerId == ownerId && it.type == "DOCUMENTO" }
     val saving by workspace.saving.collectAsState()
     var pendingUri by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingName by rememberSaveable { mutableStateOf("") }
+    var pendingMime by rememberSaveable { mutableStateOf("") }
     var replacingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var pickError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<HomeAttachment?>(null) }
@@ -72,29 +69,33 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
         if (uri == null) { replacingId = null; return@rememberLauncherForActivityResult } // Cancelado: no es un error.
         scope.launch {
             pickError = null
-            val check = if (pdfOnly) checkPdf(context, uri) else PdfCheck.Valid("Documento", -1)
+            val check = checkDocument(context, uri)
             when (check) {
                 is PdfCheck.Invalid -> { pickError = check.reason; replacingId = null }
                 is PdfCheck.Valid -> {
                     val target = documents.firstOrNull { it.id == replacingId }
                     replacingId = null
                     if (target != null) workspace.save({
-                        val stored = storage.importUri(uri, ownerKind.lowercase())
-                        try { updateAttachmentFile(target.id, stored.path, stored.mimeType) } catch (e: Exception) { storage.delete(stored.path); throw e }
+                        val stored = storage.importUri(uri, ownerKind.lowercase()).copy(mimeType = check.mimeType)
+                        try { updateAttachmentFile(target.id, stored.path, check.mimeType, check.fileName) } catch (e: Exception) { storage.delete(stored.path); throw e }
                         storage.delete(target.path)
                     }) {}
-                    else { pendingName = check.fileName; pendingUri = uri.toString() }
+                    else {
+                        try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
+                        pendingName = check.fileName; pendingMime = check.mimeType; pendingUri = uri.toString()
+                    }
                 }
             }
         }
     }
-    val mimeTypes = if (pdfOnly) arrayOf("application/pdf") else arrayOf("application/pdf", "image/*")
+    val mimeTypes = arrayOf("application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")
     val today = LocalDate.now().toString()
 
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("📄 Documentación", style = MaterialTheme.typography.titleMedium)
-            if (pdfOnly) Text("Solo se admiten documentos PDF (máximo 20 MB).", style = MaterialTheme.typography.bodySmall,
+            Text("Formatos admitidos: PDF, DOC, DOCX, XLS y XLSX (máximo 20 MB). Las imágenes se añaden desde Fotografías.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (documents.isEmpty()) Text("No hay documentos adjuntos.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             documents.forEach { doc ->
@@ -103,11 +104,12 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                            Text(if (doc.mimeType == "application/pdf") "PDF" else "IMG", Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            Text(doc.name.substringAfterLast('.', "DOC").uppercase(), Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                         Column(Modifier.weight(1f)) {
                             Text(doc.name, style = MaterialTheme.typography.bodyLarge)
+                            if (doc.description.isNotBlank()) Text(doc.description, style = MaterialTheme.typography.bodySmall)
                             Text(categoryLabel(doc.category) + (doc.expiresAt?.let { if (expired) " · Caducado: $it" else " · Caduca: $it" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = when { expired -> MaterialTheme.colorScheme.error; soon -> MaterialTheme.colorScheme.tertiary; else -> MaterialTheme.colorScheme.onSurfaceVariant })
@@ -122,7 +124,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
             }
             pickError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !saving, onClick = { pickError = null; picker.launch(mimeTypes) }) { Text(if (pdfOnly) "Adjuntar PDF" else "Adjuntar documento") }
+                Button(enabled = !saving, onClick = { pickError = null; picker.launch(mimeTypes) }) { Text("Adjuntar documento") }
                 extraActions()
             }
         }
@@ -130,16 +132,20 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
 
     pendingUri?.let { uri ->
         AttachDocumentDialog(categoriesFor(ownerKind), saving, workspace.saveError.collectAsState().value, fileName = pendingName,
-            onDismiss = { pendingUri = null; workspace.saveError.value = null }) { name, category, expiresAt ->
+            onDismiss = {
+                runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                pendingUri = null; pendingName = ""; pendingMime = ""; workspace.saveError.value = null
+            }) { description, category, expiresAt ->
             workspace.save({
-                val stored = storage.importUri(Uri.parse(uri), ownerKind.lowercase())
+                val stored = storage.importUri(Uri.parse(uri), ownerKind.lowercase()).copy(mimeType = pendingMime)
                 // Si falla la base de datos no se deja el archivo copiado sin registro.
                 try {
                     addAttachment(HomeAttachment(ownerKind = ownerKind, ownerId = ownerId, type = "DOCUMENTO", category = category,
-                        name = name.ifBlank { stored.displayName }, path = stored.path, mimeType = stored.mimeType,
+                        name = pendingName, description = description, path = stored.path, mimeType = stored.mimeType,
                         createdAt = LocalDate.now().toString(), expiresAt = expiresAt))
+                    runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 } catch (e: Exception) { storage.delete(stored.path); throw e }
-            }) { pendingUri = null }
+            }) { pendingUri = null; pendingName = ""; pendingMime = "" }
         }
     }
     deleting?.let { doc ->
@@ -155,7 +161,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
 /** Pide el nombre, el tipo y la fecha de caducidad (opcional) del documento elegido. */
 @Composable
 private fun AttachDocumentDialog(categories: List<String>, saving: Boolean, saveError: String?, fileName: String = "", onDismiss: () -> Unit,
-    onConfirm: (name: String, category: String, expiresAt: String?) -> Unit) {
+    onConfirm: (description: String, category: String, expiresAt: String?) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(categories.first()) }
     var expiresAt by rememberSaveable { mutableStateOf("") }
@@ -165,7 +171,7 @@ private fun AttachDocumentDialog(categories: List<String>, saving: Boolean, save
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (fileName.isNotBlank()) Text("Archivo: $fileName", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(name, { name = it }, label = { Text("Nombre (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(name, { name = it }, label = { Text("Descripción (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ChoiceField("Tipo", categoryLabel(category), categories.map(::categoryLabel), !saving) { label ->
                     category = categories.first { categoryLabel(it) == label }
                 }

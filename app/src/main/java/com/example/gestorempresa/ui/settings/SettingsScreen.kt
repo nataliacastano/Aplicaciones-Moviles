@@ -99,6 +99,7 @@ fun SettingsContent(
     // Diálogos de confirmación para las acciones importantes.
     var confirmarCierre by rememberSaveable { mutableStateOf(false) }
     var confirmarPassword by rememberSaveable { mutableStateOf(false) }
+    var mostrarGuia by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -115,6 +116,7 @@ fun SettingsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text("Ajustes", style = MaterialTheme.typography.headlineMedium)
+            OutlinedButton(onClick = { mostrarGuia = true }, modifier = Modifier.fillMaxWidth()) { Text("Abrir guía de uso") }
             Column(Modifier.bringIntoViewRequester(notificationsAnchor)) {
                 SeccionNotificaciones(state.ajustes, onAvisosVencimientos, onDiasAntelacion, onAvisosTareas)
                 if (!notificacionesPermitidas) Text("Las notificaciones están desactivadas en Android.")
@@ -155,6 +157,27 @@ fun SettingsContent(
             confirmButton = { Button(onClick = { confirmarCierre = false; onCerrarSesion() }) { Text("Cerrar sesión") } },
             dismissButton = { TextButton(onClick = { confirmarCierre = false }) { Text("Cancelar") } }
         )
+    }
+    if (mostrarGuia) AlertDialog(onDismissRequest = { mostrarGuia = false },
+        title = { Text("Guía de uso") },
+        text = { Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            GuiaUsoItem("1. Empieza por Inicio", "Los avisos vencidos aparecen primero. La agenda muestra fechas registradas; los accesos rápidos llevan a las tareas más habituales.")
+            GuiaUsoItem("2. Registra el equipo", "Crea empleados y subcontratados, completa su ficha y añade zonas laborales. La dirección personal es un dato distinto.")
+            GuiaUsoItem("3. Organiza los servicios", "Crea un servicio para una actividad concreta o un proyecto para trabajos relacionados. En su ficha puedes asignar personal y registrar materiales.")
+            GuiaUsoItem("4. Planifica y registra", "Los turnos y horarios son planificación. Usa Parte diario para cargar las horas realmente trabajadas.")
+            GuiaUsoItem("5. Consulta los documentos", "Desde cada ficha puedes adjuntar, abrir, sustituir o borrar documentos. Una fecha de caducidad es opcional; si la indicas, se incluye en avisos y calendario.")
+            GuiaUsoItem("6. Entiende los importes", "El presupuesto acordado no es un cobro. Registra cada ingreso y gasto; el resultado de gestión descuenta partes, materiales usados y otros gastos.")
+            GuiaUsoItem("7. Contacta al equipo", "Mensajería ofrece textos frecuentes distintos para personal y proveedores. Revisa el mensaje antes de abrir WhatsApp o el correo.")
+            GuiaUsoItem("Datos entre dispositivos", "Los registros operativos se sincronizan si la cuenta está vinculada. Las fotos y documentos todavía se guardan en el móvil donde se añaden.")
+        } },
+        confirmButton = { Button(onClick = { mostrarGuia = false }) { Text("Cerrar") } })
+}
+
+@Composable
+private fun GuiaUsoItem(titulo: String, descripcion: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(titulo, style = MaterialTheme.typography.titleSmall)
+        Text(descripcion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
