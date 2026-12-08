@@ -182,7 +182,6 @@ interface HomeDao {
 
     @Query("DELETE FROM registros_horas WHERE unidadTrabajoId = :id") suspend fun deleteProjectHours(id: Long)
     @Query("DELETE FROM movimientos WHERE projectId = :id") suspend fun deleteProjectMovements(id: Long)
-    @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun deleteProjectBudget(id: Long)
     @Query("DELETE FROM home_assignments WHERE projectId = :id") suspend fun deleteProjectAssignments(id: Long)
     @Query("DELETE FROM home_tasks WHERE projectId = :id") suspend fun deleteProjectTasks(id: Long)
     @Query("DELETE FROM home_shifts WHERE projectId = :id") suspend fun deleteProjectShifts(id: Long)
