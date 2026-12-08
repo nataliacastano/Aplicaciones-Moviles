@@ -26,6 +26,7 @@ import com.example.gestorempresa.ui.advanced.map.WorkZonesCard
 import com.example.gestorempresa.ui.advanced.media.PhotosCard
 import com.example.gestorempresa.ui.advanced.media.WorkerPhotoHeader
 import com.example.gestorempresa.ui.advanced.media.LocalImage
+import com.example.gestorempresa.ui.advanced.stats.projectCosts
 import com.example.gestorempresa.ui.home.*
 import java.time.LocalDate
 
