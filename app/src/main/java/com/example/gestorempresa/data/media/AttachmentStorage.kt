@@ -48,8 +48,11 @@ class AttachmentStorage(context: Context, companyId: Long) {
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         } ?: "Documento"
-        val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-            ?: name.substringAfterLast('.', "").ifBlank { "bin" }
+        val nameExtension = name.substringAfterLast('.', "").takeIf { it.isNotBlank() }
+        // Algunos selectores declaran Word/Excel como octet-stream. En ese caso conserva la
+        // extensión del nombre que ya fue validado por checkDocument.
+        val extension = (if (mime == "application/octet-stream") nameExtension
+            else MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: nameExtension) ?: "bin"
         val target = newFile(prefix, extension)
         // Si la copia falla a medias se borra el archivo parcial para no dejar restos.
         try {

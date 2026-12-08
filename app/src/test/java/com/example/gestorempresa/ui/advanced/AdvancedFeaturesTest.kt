@@ -77,8 +77,8 @@ class AdvancedFeaturesTest {
         assertEquals(55.0, costs.materials, 0.001)
         assertEquals(50.0, costs.otherExpenses, 0.001)
         assertEquals(2000.0, costs.income, 0.001)
-        // Resultado real = ingresos − gastos registrados; las horas y materiales son una estimación aparte.
-        assertEquals(2000.0 - 50.0, costs.result, 0.001)
+        // El resultado de gestión incluye los costes operativos, además de los otros gastos.
+        assertEquals(2000.0 - (160.0 + 55.0 + 50.0), costs.result, 0.001)
         assertEquals(2000.0 - (160.0 + 55.0 + 50.0), costs.estimatedMargin, 0.001)
     }
 
@@ -210,11 +210,30 @@ class EconomyTest {
         val costs = state.projectCosts(1)
         assertEquals(150.0, costs.personnel, 0.001)
         assertEquals(30.0, costs.otherExpenses, 0.001) // la nómina no se suma otra vez
-        assertEquals(180.0, costs.registeredExpenses, 0.001)
-        assertEquals(820.0, costs.result, 0.001) // 1000 − 180: positivo
+        assertEquals(200.0, costs.registeredExpenses, 0.001)
+        assertEquals(800.0, costs.result, 0.001) // 1000 − 150 personal − 20 materiales − 30 gasolina
         val month = state.monthlyValues(1, java.time.LocalDate.parse("2026-11-21")).single()
         assertEquals(1000.0, month.income, 0.001)
-        assertEquals(180.0, month.expenses, 0.001)
-        assertEquals(820.0, month.result, 0.001)
+        assertEquals(200.0, month.expenses, 0.001)
+        assertEquals(800.0, month.result, 0.001)
+    }
+
+    @Test fun agreedBudgetIsNotIncomeAndOperationalCostsAreCountedOnce() {
+        val state = HomeWorkspaceState(projects = listOf(project),
+            projectBudgets = listOf(com.example.gestorempresa.data.local.HomeProjectBudget(1, 100_000)),
+            materialUses = listOf(ConsumoMaterialEntity(unidadTrabajoId = 1, materialId = 3, cantidad = 50.0, precioUnitarioAplicado = 6.0, fecha = "2026-11-03")),
+            movements = listOf(
+                HomeMovement(projectId = 1, concept = "Factura parcial", amountCents = 4_000, income = true, date = "2026-11-15", category = "INGRESO", periodType = "MENSUAL", periodStart = "2026-11-01", periodEnd = "2026-11-30"),
+                HomeMovement(projectId = 1, concept = "Compra azulejos", amountCents = 30_000, income = false, date = "2026-11-03", category = "MATERIALES")))
+        val costs = state.projectCosts(1)
+        assertEquals(40.0, costs.income, 0.001)
+        assertEquals(1000.0, costs.budget ?: 0.0, 0.001)
+        assertEquals(960.0, costs.pendingIncome ?: 0.0, 0.001)
+        assertEquals(300.0, costs.materials, 0.001)
+        assertEquals(300.0, costs.registeredExpenses, 0.001)
+        val month = state.monthlyValues(1, java.time.LocalDate.parse("2026-11-21")).single()
+        assertEquals(40.0, month.income, 0.001)
+        assertEquals(300.0, month.expenses, 0.001)
+        assertEquals(-260.0, month.result, 0.001)
     }
 }

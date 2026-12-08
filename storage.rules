@@ -1,0 +1,22 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Los archivos se guardan bajo el UID de la empresa y no se publican mediante URL abierta.
+    match /{companyUid}/attachments/{attachmentId}/{versionId} {
+      function owner() {
+        return request.auth != null
+          && request.auth.token.email_verified == true
+          && request.auth.uid == companyUid;
+      }
+      function allowedFile() {
+        return (request.resource.size <= 50 * 1024 * 1024
+            && request.resource.contentType.matches('^image/(jpeg|png|webp|heic|heif|avif)$'))
+          || (request.resource.size <= 20 * 1024 * 1024
+            && request.resource.contentType.matches('^(application/pdf|application/msword|application/vnd\\.openxmlformats-officedocument\\.wordprocessingml\\.document|application/vnd\\.ms-excel|application/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet)$'));
+      }
+      allow read: if owner();
+      allow create, update: if owner() && allowedFile();
+      allow delete: if owner();
+    }
+  }
+}

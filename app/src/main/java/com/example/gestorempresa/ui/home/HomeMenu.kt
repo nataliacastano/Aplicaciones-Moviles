@@ -40,7 +40,8 @@ fun homeMenuOptions(avisos: Int = 0, avisosUrgentes: Boolean = false): List<Opci
     // Funciones avanzadas
     OpcionMenu("map", "Mapa", Icons.Outlined.Place, separadorAntes = true),
     OpcionMenu("stats", "Estadísticas", BarChartIcon),
-    OpcionMenu("calendar", "Calendario", Icons.Outlined.DateRange)
+    OpcionMenu("calendar", "Calendario", Icons.Outlined.DateRange),
+    OpcionMenu("labor-calendar", "Calendario laboral", Icons.Outlined.DateRange)
 )
 
 /** Icono de gráfico de barras (no está en el paquete básico de iconos de Material). */

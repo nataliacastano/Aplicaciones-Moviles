@@ -72,12 +72,16 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
     workspace: HomeWorkspaceViewModel, onOpen: (HomeAttachment) -> Unit, title: String = "📷 Fotografías") {
     val photos = attachments.filter { it.ownerKind == ownerKind && it.ownerId == ownerId && it.type == "FOTO" }
     val saving by workspace.saving.collectAsState()
+    var captureAsCover by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
+    var editingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
+    var deletingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
     val flow = rememberImageCaptureFlow(storage, title = "Añadir imagen", circleGuide = false, onConfirmed = { cropped ->
         val stored = storage.importCameraPhoto(cropped, "foto_${ownerKind.lowercase()}_$ownerId")
         workspace.save({
             try {
-                addAttachment(HomeAttachment(ownerKind = ownerKind, ownerId = ownerId, type = "FOTO", category = "FOTO",
-                    name = stored.displayName, path = stored.path, mimeType = "image/jpeg", createdAt = LocalDate.now().toString()))
+                val value = HomeAttachment(ownerKind = ownerKind, ownerId = ownerId, type = "FOTO", category = "FOTO",
+                    name = stored.displayName, path = stored.path, mimeType = "image/jpeg", createdAt = LocalDate.now().toString())
+                if (ownerKind == "PROYECTO") addProjectPhoto(value, captureAsCover) else addAttachment(value)
             } catch (e: Exception) { storage.delete(stored.path); throw e }
         }) {}
     })
@@ -89,13 +93,52 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
                 items(photos, key = { it.id }) { photo ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         LocalImage(photo.path, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320) { onOpen(photo) }
-                        Text(photo.createdAt, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (photo.category == "PORTADA") "Portada · ${photo.createdAt}" else photo.createdAt,
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row {
+                            if (ownerKind == "PROYECTO" && photo.category != "PORTADA") TextButton(enabled = !saving,
+                                onClick = { workspace.save({ setProjectCover(ownerId, photo.id) }) {} }) { Text("Establecer portada") }
+                            TextButton(enabled = !saving, onClick = { editingPhoto = photo }) { Text("Detalles") }
+                            TextButton(enabled = !saving, onClick = { deletingPhoto = photo }) { Text("Eliminar") }
+                        }
                     }
                 }
             }
-            FilledTonalButton(enabled = !saving && !flow.busy, onClick = flow.start) {
+            if (ownerKind == "PROYECTO") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(enabled = !saving && !flow.busy, onClick = { captureAsCover = true; flow.start() }, modifier = Modifier.weight(1f)) {
+                    Text(if (flow.busy) "Preparando…" else "Añadir portada")
+                }
+                OutlinedButton(enabled = !saving && !flow.busy, onClick = { captureAsCover = false; flow.start() }, modifier = Modifier.weight(1f)) {
+                    Text(if (flow.busy) "Preparando…" else "Añadir a galería")
+                }
+            } else FilledTonalButton(enabled = !saving && !flow.busy, onClick = { captureAsCover = false; flow.start() }) {
                 Text(if (flow.busy) "Preparando…" else "📷 Añadir foto")
             }
         }
+    }
+    editingPhoto?.let { photo ->
+        var name by remember(photo.id) { mutableStateOf(photo.name) }
+        var description by remember(photo.id) { mutableStateOf(photo.description) }
+        var category by remember(photo.id) { mutableStateOf(if (photo.category == "PORTADA") "" else photo.category.takeUnless { it == "FOTO" }.orEmpty()) }
+        AlertDialog(onDismissRequest = { editingPhoto = null }, title = { Text("Detalles de la fotografía") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(name, { name = it }, label = { Text("Título") }, singleLine = true)
+                androidx.compose.material3.OutlinedTextField(description, { description = it }, label = { Text("Descripción (opcional)") }, minLines = 2)
+                androidx.compose.material3.OutlinedTextField(category, { category = it }, label = { Text("Categoría (opcional)") }, singleLine = true)
+            }
+        }, confirmButton = { Button(enabled = !saving, onClick = {
+            val storedCategory = if (photo.category == "PORTADA") "PORTADA" else category.trim().ifBlank { "FOTO" }
+            workspace.save({
+                if (ownerKind == "PROYECTO") updateProjectPhotoDetails(ownerId, photo.id, name.trim().ifBlank { photo.name }, description.trim(), storedCategory)
+                else updateAttachmentDetails(photo.id, name.trim().ifBlank { photo.name }, description.trim(), storedCategory)
+            }) { editingPhoto = null }
+        }) { Text("Guardar") } }, dismissButton = { TextButton(onClick = { editingPhoto = null }) { Text("Cancelar") } })
+    }
+    deletingPhoto?.let { photo ->
+        AlertDialog(onDismissRequest = { deletingPhoto = null }, title = { Text("Eliminar fotografía") },
+            text = { Text(if (photo.category == "PORTADA") "Se quitará esta foto. Otra foto de la galería pasará a ser portada si existe." else "Se quitará esta foto de la galería.") },
+            confirmButton = { Button(enabled = !saving, onClick = {
+                workspace.save({ if (ownerKind == "PROYECTO") deleteProjectPhoto(ownerId, photo.id) else deleteAttachment(photo.id); storage.delete(photo.path) }) { deletingPhoto = null }
+            }) { Text("Eliminar") } }, dismissButton = { TextButton(onClick = { deletingPhoto = null }) { Text("Cancelar") } })
     }
 }

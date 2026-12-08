@@ -43,13 +43,13 @@ fun BalanceCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "RESULTADO DEL MES",
+                    text = "RESULTADO DE GESTIÓN · MES",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Text(
-                    text = when { balance > 0 -> "Beneficio"; balance < 0 -> "Pérdida"; else -> "En equilibrio" },
+                    text = when { balance > 0 -> "Resultado positivo"; balance < 0 -> "Resultado negativo"; else -> "En equilibrio" },
                     style = MaterialTheme.typography.labelSmall,
                     color = colorBalance
                 )

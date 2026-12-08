@@ -60,6 +60,16 @@ fun HomeScreen(
             )
         }
 
+        if (!uiState.isLoading && uiState.error == null) {
+            item {
+                AlertsSection(
+                    alertas = uiState.listaAlertas,
+                    onAlertClick = onAlertClick,
+                    onOpenAll = onOpenAllAlerts
+                )
+            }
+        }
+
         item { HomeCalendarPreview(calendarItems, onOpen = { onSectionClick("calendar") }) }
 
         if (uiState.isLoading) {
@@ -120,13 +130,6 @@ fun HomeScreen(
 
             item { HomeSummarySections(uiState, onSectionClick) }
 
-            item {
-                AlertsSection(
-                    alertas = uiState.listaAlertas,
-                    onAlertClick = onAlertClick,
-                    onOpenAll = onOpenAllAlerts
-                )
-            }
         }
     }
 }

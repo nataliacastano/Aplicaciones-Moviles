@@ -16,11 +16,27 @@ import com.example.gestorempresa.ui.profile.components.ProfileAvatar
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.ui.advanced.dates.DueDateNotifications
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
@@ -29,9 +45,8 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.gestorempresa.domain.auth.SesionUsuario
 import com.example.gestorempresa.data.local.HomeCloudSync
@@ -80,6 +96,16 @@ fun MainScaffold(
     var seccion by rememberSaveable { mutableStateOf(SeccionPrincipal.INICIO) }
     var homeResetSignal by rememberSaveable { mutableIntStateOf(0) }
     val context = LocalContext.current
+    var tutorialVisible by rememberSaveable(sesion.usuario.id) { mutableStateOf(false) }
+    LaunchedEffect(sesion.usuario.id) {
+        val prefs = context.getSharedPreferences("guia_inicial", android.content.Context.MODE_PRIVATE)
+        tutorialVisible = !prefs.getBoolean("completado_${sesion.usuario.id}", false)
+    }
+    fun cerrarTutorial() {
+        context.getSharedPreferences("guia_inicial", android.content.Context.MODE_PRIVATE).edit()
+            .putBoolean("completado_${sesion.usuario.id}", true).apply()
+        tutorialVisible = false
+    }
     val ajustes by settingsViewModel.ui.collectAsStateWithLifecycle()
     val profileState by profileViewModel.ui.collectAsStateWithLifecycle()
     val perfil = profileState.perfil?.takeIf { it.usuarioId == sesion.usuario.id }
@@ -96,7 +122,7 @@ fun MainScaffold(
     val empresaId = sesion.empresa.id
     val syncUid = sesion.empresa.remoteId?.takeIf { it == sesion.usuario.firebaseUid }
     val homeDatabase = remember(context, empresaId) { HomeDatabase.forCompany(context, empresaId) }
-    val cloudSync = remember(context, empresaId, syncUid) { syncUid?.let { HomeCloudSync(context, it) } }
+    val cloudSync = remember(context, empresaId, syncUid) { syncUid?.let { HomeCloudSync(context, empresaId, it) } }
     val syncStatus by cloudSync?.status?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(HomeSyncStatus.SYNCED) }
     val syncConflicts by cloudSync?.pendingConflicts?.collectAsStateWithLifecycle()
@@ -135,26 +161,69 @@ fun MainScaffold(
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                SeccionPrincipal.entries.forEach { opcion ->
-                    val seleccionada = seccion == opcion
-                    NavigationBarItem(
-                        modifier = Modifier.testTag("main-${opcion.name}"),
-                        selected = seleccionada,
-                        onClick = {
-                            if (opcion == SeccionPrincipal.INICIO) {
-                                homeResetSignal++
-                                seccion = SeccionPrincipal.INICIO
-                            } else { settingsSection = null; seccion = opcion }
-                        },
-                        // contentDescription = null porque el texto de debajo ya describe el icono.
-                        icon = {
-                            if (opcion == SeccionPrincipal.PERFIL) ProfileAvatar(perfil?.fotoRuta,
-                                perfil?.iniciales ?: "${sesion.usuario.nombre.take(1)}${sesion.usuario.apellidos.take(1)}", tamano = 28.dp)
-                            else Icon(if (seleccionada) opcion.iconoSeleccionado else opcion.icono, contentDescription = null)
-                        },
-                        label = { Text(opcion.titulo) }
+            Column(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(30.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 3.dp,
+                    shadowElevation = 9.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
                     )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SeccionPrincipal.entries.forEach { opcion ->
+                            val seleccionada = seccion == opcion
+                            Surface(
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                    .testTag("main-${opcion.name}")
+                                    .semantics { selected = seleccionada }
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable(role = Role.Tab) {
+                                        if (opcion == SeccionPrincipal.INICIO) {
+                                            homeResetSignal++
+                                            seccion = SeccionPrincipal.INICIO
+                                        } else { settingsSection = null; seccion = opcion }
+                                    },
+                                shape = RoundedCornerShape(24.dp),
+                                color = if (seleccionada) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    if (opcion == SeccionPrincipal.PERFIL) {
+                                        ProfileAvatar(perfil?.fotoRuta,
+                                            perfil?.iniciales ?: "${sesion.usuario.nombre.take(1)}${sesion.usuario.apellidos.take(1)}", tamano = 24.dp)
+                                    } else {
+                                        Icon(
+                                            if (seleccionada) opcion.iconoSeleccionado else opcion.icono,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                            tint = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        opcion.titulo,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -212,4 +281,31 @@ fun MainScaffold(
         text = { Text("Se cerrará la sesión de este dispositivo.") },
         confirmButton = { Button(onClick = { confirmarCierre = false; cerrarSesion() }) { Text("Cerrar sesión") } },
         dismissButton = { TextButton(onClick = { confirmarCierre = false }) { Text("Cancelar") } })
+    if (tutorialVisible) TutorialInicialDialog(onFinish = ::cerrarTutorial)
+}
+
+@Composable
+private fun TutorialInicialDialog(onFinish: () -> Unit) {
+    var paso by rememberSaveable { mutableIntStateOf(0) }
+    val pasos = listOf(
+        "Inicio" to "Consulta primero los avisos pendientes y próximos vencimientos. Debajo tienes la agenda, el resumen del mes y accesos rápidos.",
+        "Empleados y servicios" to "Da de alta empleados y servicios o proyectos desde sus listados. Abre una ficha para editar datos, documentos, fotos y asignaciones.",
+        "Planificación" to "Los horarios y turnos planificados no son horas trabajadas. Registra las horas reales en Parte diario y consulta la agenda laboral.",
+        "Economía" to "Registra cobros y gastos en cada servicio. El presupuesto acordado no es dinero cobrado; materiales y partes alimentan los costes de gestión.",
+        "Comunicaciones y ajustes" to "Mensajería prepara textos para empleados o proveedores. Desde Ajustes puedes configurar avisos, tema y consultar la guía de uso."
+    )
+    val (titulo, texto) = pasos[paso]
+    AlertDialog(onDismissRequest = onFinish,
+        title = { Text("Bienvenida · $titulo") },
+        text = { Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            Text("Paso ${paso + 1} de ${pasos.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(text)
+        } },
+        confirmButton = { Button(onClick = { if (paso == pasos.lastIndex) onFinish() else paso++ }) {
+            Text(if (paso == pasos.lastIndex) "Empezar" else "Continuar")
+        } },
+        dismissButton = { Row {
+            if (paso > 0) TextButton(onClick = { paso-- }) { Text("Atrás") }
+            TextButton(onClick = onFinish) { Text("Omitir") }
+        } })
 }

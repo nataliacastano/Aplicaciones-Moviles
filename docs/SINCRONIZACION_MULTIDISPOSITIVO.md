@@ -16,11 +16,13 @@ Los borrados se sincronizan mediante marcas de eliminación sin guardar de nuevo
 
 ## Fuera de este alcance
 
-Fotos, portadas, documentos y otros archivos siguen en almacenamiento local del teléfono. Los campos `fotoUrl` no se envían a Firestore. Para compartir archivos hace falta una capa de almacenamiento de objetos y sus reglas; esta entrega no incorpora ese servicio ni cambia costes de Firebase.
+Fotos, portadas, documentos y otros archivos requieren Firebase Cloud Storage para compartirse. El código de subida/descarga y las reglas están preparados, pero **no se activará Storage**: el equipo ha decidido no asociar el proyecto al plan Blaze ni asumir el posible coste. Mientras se mantenga esa decisión, las fotos y documentos permanecen en el móvil que los añadió y no se sincronizan. No se deben considerar copias compartidas o respaldadas en la nube. Los campos `fotoUrl` de perfil tampoco se envían a Firestore.
 
 Los datos antiguos de dos móviles que se editaron por separado antes de instalar esta versión pueden tener IDs secuenciales coincidentes. En caso de colisión, la versión local desplazada queda protegida en `conflicts`; no se mezclan automáticamente registros distintos solo porque tengan nombres parecidos.
 
 ## Activación
+
+La activación de Cloud Storage está descartada por la decisión de costes documentada en el README. No se debe crear el bucket, activar Blaze ni desplegar `storage.rules` sin que el equipo cambie explícitamente esa decisión.
 
 El proyecto ya usa Firebase Auth y Firestore, pero sus reglas publicadas solo cubren `authProfiles`. Para que la sincronización y la restauración de conflictos funcionen hay que publicar el `firestore.rules` actualizado de esta rama en el mismo proyecto Firebase. Hasta entonces, el servidor rechazará `companyData` por las reglas actuales y la aplicación conservará los cambios en el dispositivo mostrando que la sincronización está pendiente.
 

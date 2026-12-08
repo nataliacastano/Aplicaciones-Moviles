@@ -1,6 +1,7 @@
 package com.example.gestorempresa.data.local
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
@@ -55,7 +56,9 @@ data class HomeAttachment(
     val path: String,
     val mimeType: String,
     val createdAt: String,
-    val expiresAt: String? = null
+    val expiresAt: String? = null,
+    @ColumnInfo(defaultValue = "''") val description: String = "",
+    @ColumnInfo(defaultValue = "''") val remotePath: String = ""
 )
 
 /**

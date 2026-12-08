@@ -1,6 +1,7 @@
 package com.example.gestorempresa.data.local
 
 import android.content.Context
+import android.net.Uri
 import android.util.Base64
 import android.util.Log
 import androidx.room.withTransaction
@@ -10,6 +11,9 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.*
+import com.google.firebase.storage.FirebaseStorage
+import com.example.gestorempresa.data.media.AttachmentStorage
+import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -17,6 +21,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -44,7 +49,7 @@ data class HomeSyncConflict(
     val payload: String
 )
 
-class HomeCloudSync(context: Context, private val companyUid: String) {
+class HomeCloudSync(context: Context, private val localCompanyId: Long, private val companyUid: String) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("company_sync_$companyUid", Context.MODE_PRIVATE)
     private val deviceId = prefs.getString(KEY_DEVICE, null) ?: UUID.randomUUID().toString().also {
@@ -62,6 +67,8 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
     private val conflicts by lazy {
         firestore.collection("companyData").document(companyUid).collection("conflicts")
     }
+    private val storage by lazy { FirebaseStorage.getInstance(firestore.app) }
+    private val attachmentStorage by lazy { AttachmentStorage(appContext, localCompanyId) }
     private val mutex = Mutex()
     private val remoteCache = MutableStateFlow<Map<String, RemoteRecord>?>(null)
     private val mutableStatus = MutableStateFlow(HomeSyncStatus.CONNECTING)
@@ -73,9 +80,16 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
     suspend fun run(database: HomeDatabase) = coroutineScope {
         val dao = database.homeDao()
         val core = combine(dao.employees(), dao.projects(), dao.hours(), dao.movements(), dao.subcontractors()) { _, _, _, _, _ -> Unit }
-        val catalogs = combine(dao.suppliers(), dao.materials(), dao.workerMeta(), dao.assignments(), dao.obligations()) { _, _, _, _, _ -> Unit }
-        val activity = combine(dao.tasks(), dao.materialUses(), dao.zoneLocations()) { _, _, _ -> Unit }
-        val localChanges = combine(core, catalogs, activity) { _, _, _ -> Unit }.onStart { emit(Unit) }
+        val catalogBase = combine(dao.suppliers(), dao.materials(), dao.workerMeta(), dao.assignments(), dao.obligations()) { _, _, _, _, _ -> Unit }
+        val catalogs = combine(catalogBase, dao.projectBudgets()) { _, _ -> Unit }
+        val activityBase = combine(dao.tasks(), dao.materialUses(), dao.zoneLocations(), dao.shifts(), dao.weeklyTimes()) { _, _, _, _, _ -> Unit }
+        val activity = if (ATTACHMENT_CLOUD_SYNC_ENABLED) {
+            combine(activityBase, dao.attachments()) { _, _ -> Unit }
+        } else activityBase
+        val localChanges = merge(
+            combine(core, catalogs, activity) { _, _, _ -> Unit }.onStart { emit(Unit) },
+            flow { while (true) { delay(SYNC_RETRY_MILLIS); emit(Unit) } }
+        )
         val remoteListener = launch {
             callbackFlow {
                 val registration = records.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
@@ -159,6 +173,7 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
         val dao = database.homeDao()
         val authenticatedUid = FirebaseAuth.getInstance(firestore.app).currentUser?.uid
         check(authenticatedUid == companyUid) { "La sesión no corresponde a esta empresa" }
+        if (ATTACHMENT_CLOUD_SYNC_ENABLED) uploadPendingAttachments(dao)
         val local = loadLocal(dao).associateBy { it.documentId }
         val baselines = readBaselines().toMutableMap()
         val import = mutableListOf<RemoteRecord>()
@@ -169,6 +184,11 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             val cloud = remote[key]
             val device = local[key]
             val baseline = baselines[key]
+            if (!ATTACHMENT_CLOUD_SYNC_ENABLED && cloud?.kind == "attachment") {
+                // No importar ni cambiar el estado local mientras el equipo mantenga desactivado Storage.
+                baselines.remove(key)
+                continue
+            }
             when {
                 cloud == null && device != null -> {
                     // Nunca estuvo en nube, o la última modificación local debe publicarse.
@@ -229,10 +249,22 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             }
         }
         if (import.isNotEmpty() || remove.isNotEmpty()) {
+            // Descarga fuera de la transacción Room para no mantener bloqueada la base durante la red.
+            val obsoleteAttachmentFiles = mutableListOf<String>()
+            val preparedImports = import.map { value ->
+                if (value.kind != "attachment") value
+                else {
+                    val attachment = JSON.decodeFromString<HomeAttachment>(value.payload)
+                    val downloaded = downloadedAttachment(attachment)
+                    dao.attachmentOnce(attachment.id)?.path?.takeIf { it != downloaded.path }?.let(obsoleteAttachmentFiles::add)
+                    value.copy(payload = JSON.encodeToString(downloaded))
+                }
+            }
             database.withTransaction {
-                import.forEach { applyRemote(dao, it) }
+                preparedImports.forEach { applyRemote(dao, it) }
                 remove.forEach { removeLocal(dao, it) }
             }
+            obsoleteAttachmentFiles.forEach { path -> runCatching { attachmentStorage.delete(path) } }
         }
         writeBaselines(baselines)
     }
@@ -251,6 +283,41 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
         dao.tasks().first().forEach { add(local("task", it.id.toString(), it)) }
         dao.materialUses().first().forEach { add(local("materialUse", it.id.toString(), it)) }
         dao.zoneLocations().first().forEach { add(local("zoneLocation", identity(it.workerKind, it.workerId.toString(), it.workZone), it)) }
+        dao.shifts().first().forEach { add(local("shift", it.id.toString(), it)) }
+        dao.weeklyTimes().first().forEach { add(local("weeklyTime", it.id.toString(), it)) }
+        dao.projectBudgets().first().forEach { add(local("projectBudget", it.projectId.toString(), it)) }
+        if (ATTACHMENT_CLOUD_SYNC_ENABLED) {
+            dao.attachments().first().forEach { attachment ->
+                // La ruta absoluta solo es válida en este móvil y nunca debe subirse a Firestore.
+                add(local("attachment", attachment.id.toString(), attachment.copy(path = "")))
+            }
+        }
+    }
+
+    private suspend fun uploadPendingAttachments(dao: HomeDao) {
+        dao.attachments().first().filter { it.remotePath.isBlank() }.forEach { attachment ->
+            val source = File(attachment.path)
+            check(source.isFile && source.length() > 0) { "No se encuentra el archivo local ${attachment.name}" }
+            // Una ruta nueva por versión conserva el archivo remoto anterior si hay edición/conflicto.
+            val remotePath = "$companyUid/attachments/${attachment.id}/${UUID.randomUUID()}"
+            val reference = attachmentReference(attachment.id, remotePath)
+            reference.putFile(Uri.fromFile(source)).awaitTask()
+            dao.updateAttachmentRemotePath(attachment.id, remotePath)
+        }
+    }
+
+    private suspend fun downloadedAttachment(value: HomeAttachment): HomeAttachment {
+        if (value.remotePath.isBlank()) return value.copy(path = "")
+        val suffix = value.name.substringAfterLast('.', "bin").replace(Regex("[^A-Za-z0-9]"), "").take(8).ifBlank { "bin" }
+        attachmentStorage.folder.mkdirs()
+        val target = File.createTempFile("sync_${value.id}_", ".$suffix", attachmentStorage.folder)
+        try {
+            attachmentReference(value.id, value.remotePath).getFile(target).awaitTask()
+        } catch (error: Exception) {
+            target.delete()
+            throw error
+        }
+        return value.copy(path = target.absolutePath)
     }
 
     private suspend fun applyRemote(dao: HomeDao, value: RemoteRecord) {
@@ -276,6 +343,12 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             "task" -> dao.putSyncedTask(JSON.decodeFromString(value.payload))
             "materialUse" -> dao.putSyncedMaterialUse(JSON.decodeFromString(value.payload))
             "zoneLocation" -> dao.putSyncedZoneLocation(JSON.decodeFromString(value.payload))
+            "shift" -> dao.putSyncedShift(JSON.decodeFromString(value.payload))
+            "weeklyTime" -> dao.putSyncedWeeklyTime(JSON.decodeFromString(value.payload))
+            "projectBudget" -> dao.putSyncedProjectBudget(JSON.decodeFromString(value.payload))
+            "attachment" -> {
+                dao.putSyncedAttachment(JSON.decodeFromString(value.payload))
+            }
         }
     }
 
@@ -294,6 +367,13 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             "task" -> dao.removeSyncedTask(value.identity.toLong())
             "materialUse" -> dao.removeSyncedMaterialUse(value.identity.toLong())
             "zoneLocation" -> identityParts(value.identity).let { dao.deleteZoneLocation(it[0], it[1].toLong(), it[2]) }
+            "shift" -> dao.removeSyncedShift(value.identity.toLong())
+            "weeklyTime" -> dao.removeSyncedWeeklyTime(value.identity.toLong())
+            "projectBudget" -> dao.removeSyncedProjectBudget(value.identity.toLong())
+            "attachment" -> {
+                dao.attachmentOnce(value.identity.toLong())?.let { attachmentStorage.delete(it.path) }
+                dao.removeSyncedAttachment(value.identity.toLong())
+            }
         }
     }
 
@@ -304,14 +384,22 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             val revision = current.getLong("revision") ?: 0L
             if (revision != expectedRevision) return@runTransaction null
             val updated = revision + 1
+            val previousPayload = current.getString("payload")
             transaction.set(ref, mapOf(
                 "kind" to local.kind, "identity" to local.identity, "payload" to local.payload,
                 "hash" to local.hash, "revision" to updated, "deleted" to false,
                 "updatedAt" to FieldValue.serverTimestamp(), "deviceId" to deviceId
             ))
-            updated
+            updated to previousPayload
         }.awaitTask()
-        return next?.let { RemoteRecord(local.documentId, local.kind, local.identity, local.payload, local.hash, it, false) }
+        if (next != null && local.kind == "attachment") {
+            runCatching {
+                val oldPath = next.second?.let { JSON.decodeFromString<HomeAttachment>(it).remotePath }
+                val newPath = JSON.decodeFromString<HomeAttachment>(local.payload).remotePath
+                if (!oldPath.isNullOrBlank() && oldPath != newPath) attachmentReference(local.identity.toLong(), oldPath).delete().awaitTask()
+            }.onFailure { Log.w(TAG, "No se pudo limpiar la versión remota anterior del adjunto", it) }
+        }
+        return next?.let { RemoteRecord(local.documentId, local.kind, local.identity, local.payload, local.hash, it.first, false) }
     }
 
     private suspend fun writeTombstoneIfRevision(current: RemoteRecord, expectedRevision: Long): RemoteRecord? {
@@ -328,6 +416,15 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
             ))
             updated
         }.awaitTask()
+        if (next != null && current.kind == "attachment") {
+            runCatching {
+                JSON.decodeFromString<HomeAttachment>(current.payload).let { attachment ->
+                    attachment.remotePath.takeIf(String::isNotBlank)?.let {
+                        attachmentReference(attachment.id, it).delete().awaitTask()
+                    }
+                }
+            }.onFailure { Log.w(TAG, "No se pudo borrar el archivo remoto eliminado", it) }
+        }
         return next?.let { current.copy(payload = "", hash = TOMBSTONE_HASH, revision = it, deleted = true) }
     }
 
@@ -364,6 +461,12 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
         remoteCache.update { (it ?: emptyMap()) + (key to value) }
     }
 
+    private fun attachmentReference(id: Long, path: String) = storage.reference.child(path).also {
+        val parts = path.split('/')
+        require(parts.size == 4 && parts[0] == companyUid && parts[1] == "attachments"
+            && parts[2] == id.toString() && parts[3].isNotBlank()) { "Ruta remota de adjunto no válida" }
+    }
+
     private inline fun <reified T> local(kind: String, identity: String, value: T): LocalRecord {
         val payload = JSON.encodeToString(value)
         val documentId = documentId(kind, identity)
@@ -393,6 +496,9 @@ class HomeCloudSync(context: Context, private val companyUid: String) {
         private const val KEY_DEVICE = "device_id"
         private const val KEY_BASELINES = "baseline_records_v1"
         private const val TOMBSTONE_HASH = "deleted"
+        private const val SYNC_RETRY_MILLIS = 30_000L
+        // El equipo decidió no activar Firebase Storage ni asumir los costes del plan Blaze.
+        private const val ATTACHMENT_CLOUD_SYNC_ENABLED = false
         private val JSON = Json { encodeDefaults = true; explicitNulls = false; ignoreUnknownKeys = true }
     }
 }

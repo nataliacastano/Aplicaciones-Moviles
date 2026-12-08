@@ -1,13 +1,16 @@
 package com.example.gestorempresa.ui.advanced
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.local.entities.ConsumoMaterialEntity
 import com.example.gestorempresa.data.media.AttachmentStorage
@@ -22,6 +25,7 @@ import com.example.gestorempresa.ui.advanced.map.ProjectMapCard
 import com.example.gestorempresa.ui.advanced.map.WorkZonesCard
 import com.example.gestorempresa.ui.advanced.media.PhotosCard
 import com.example.gestorempresa.ui.advanced.media.WorkerPhotoHeader
+import com.example.gestorempresa.ui.advanced.media.LocalImage
 import com.example.gestorempresa.ui.home.*
 import java.time.LocalDate
 
@@ -67,6 +71,13 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
             CatalogKind.SUPPLIERS -> state.suppliers.firstOrNull { it.id == selection.id }?.let { p ->
                 ContactCard(ContactInfo("PROVEEDOR", p.id, p.personaContacto.ifBlank { p.nombreEmpresa }, p.telefono, p.email), state, templates)
             }
+            CatalogKind.PROJECTS -> {
+                val cover = state.attachments.firstOrNull { it.ownerKind == "PROYECTO" && it.ownerId == selection.id && it.type == "FOTO" && it.category == "PORTADA" }
+                if (cover != null) LocalImage(cover.path, cover.name, Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)), maxSide = 1280)
+                else Card(Modifier.fillMaxWidth().height(130.dp), shape = RoundedCornerShape(16.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Text("📷 Añade una portada en Fotografías", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+            }
             else -> Unit
         }
     }
@@ -76,7 +87,8 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
 @Composable
 fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
     companyName: String, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit,
-    onRegisterMaterial: (Long) -> Unit = {}, materialToStartUse: Long? = null, onMaterialUseFlowFinished: () -> Unit = {}) {
+    onRegisterMaterial: (Long) -> Unit = {}, materialToStartUse: Long? = null, onMaterialUseFlowFinished: () -> Unit = {},
+    onAddProjectMovement: (Long, Boolean) -> Unit = { _, _ -> }) {
     val owner = selection.kind.ownerKind()
     val saveError by workspace.saveError.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -84,6 +96,7 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
         if (selection.kind == CatalogKind.PROJECTS) {
             state.projects.firstOrNull { it.id == selection.id }?.let { project ->
                 ProjectMapCard(project, onOpenMap) { onPickLocation(project.id) }
+                ProjectFinanceCard(project.id, state, workspace, onAddProjectMovement)
                 MaterialUsageCard(project.id, state, workspace, onRegisterMaterial,
                     materialToStartUse.takeIf { project.id == selection.id }, onMaterialUseFlowFinished)
                 PhotosCard(owner, project.id, state.attachments, storage, workspace, onOpenAttachment, "📷 Fotos del servicio y trabajos realizados")
@@ -109,6 +122,74 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
                 }) { Text("Generar informe PDF") }
             }
         })
+    }
+}
+
+@Composable
+private fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel,
+    onAddMovement: (Long, Boolean) -> Unit) {
+    val project = state.projects.firstOrNull { it.id == projectId } ?: return
+    val costs = state.projectCosts(projectId)
+    val budget = state.projectBudgets.firstOrNull { it.projectId == projectId }
+    val saving by workspace.saving.collectAsState()
+    var editing by rememberSaveable(projectId) { mutableStateOf(false) }
+    var amount by rememberSaveable(projectId, budget?.amountCents) { mutableStateOf(budget?.amountCents?.let { "%.2f".format(it / 100.0) }.orEmpty()) }
+    var notes by rememberSaveable(projectId, budget?.notes) { mutableStateOf(budget?.notes.orEmpty()) }
+    var error by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Resumen económico", style = MaterialTheme.typography.titleMedium)
+            FinanceLine("Presupuesto acordado", budget?.let { "${"%.2f".format(it.amountCents / 100.0)} €" } ?: "Sin presupuesto")
+            FinanceLine("Cobrado", "${"%.2f".format(costs.income)} €")
+            costs.pendingIncome?.let { FinanceLine("Pendiente de cobro", "${"%.2f".format(it)} €") }
+            HorizontalDivider()
+            FinanceLine("Personal (partes registrados)", "${"%.2f".format(costs.personnel)} €")
+            FinanceLine("Materiales utilizados", "${"%.2f".format(costs.materials)} €")
+            FinanceLine("Otros gastos", "${"%.2f".format(costs.otherExpenses)} €")
+            FinanceLine("Costes registrados", "${"%.2f".format(costs.registeredExpenses)} €")
+            FinanceLine("Resultado de gestión", "${"%+.2f".format(costs.result)} €", emphasized = true)
+            if (costs.income > 0) Text("El presupuesto no se suma a lo cobrado. Los cobros se registran por separado y reducen el pendiente.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !saving, onClick = { onAddMovement(projectId, true) }, modifier = Modifier.weight(1f)) { Text("Añadir ingreso") }
+                OutlinedButton(enabled = !saving, onClick = { onAddMovement(projectId, false) }, modifier = Modifier.weight(1f)) { Text("Añadir gasto") }
+            }
+            OutlinedButton(enabled = !saving, onClick = {
+                amount = budget?.amountCents?.let { "%.2f".format(it / 100.0) }.orEmpty()
+                notes = budget?.notes.orEmpty(); error = null; editing = true
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (budget == null) "Registrar presupuesto" else "Editar presupuesto") }
+        }
+    }
+    if (editing) AlertDialog(onDismissRequest = { if (!saving) editing = false }, title = { Text("Presupuesto acordado") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Es una previsión acordada; no se contabiliza como dinero cobrado.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(amount, { amount = it.filter { c -> c.isDigit() || c == ',' || c == '.' } },
+                label = { Text("Importe total (€)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+            OutlinedTextField(notes, { notes = it }, label = { Text("Notas (opcional)") }, minLines = 2)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }, confirmButton = {
+        Button(enabled = !saving, onClick = {
+            val cents = moneyCents(amount)
+            if (cents == null) error = "Indica un presupuesto mayor que 0, con hasta dos decimales."
+            else workspace.save({ saveProjectBudget(com.example.gestorempresa.data.local.HomeProjectBudget(projectId, cents, notes.trim())) }) { editing = false }
+        }) { Text(if (saving) "Guardando…" else "Guardar presupuesto") }
+    }, dismissButton = {
+        Row {
+            if (budget != null) TextButton(enabled = !saving, onClick = {
+                workspace.save({ deleteProjectBudget(projectId) }) { editing = false }
+            }) { Text("Quitar") }
+            TextButton(enabled = !saving, onClick = { editing = false }) { Text("Cancelar") }
+        }
+    })
+}
+
+@Composable
+private fun FinanceLine(label: String, value: String, emphasized: Boolean = false) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = if (emphasized) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)
+        Text(value, style = if (emphasized) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
     }
 }
 
