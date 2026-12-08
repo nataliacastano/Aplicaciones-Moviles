@@ -78,7 +78,7 @@ fun HomeWorkspaceState.projectCosts(projectId: Long): ProjectCosts {
         income = moves.filter { it.income }.sumOf { it.amountCents } / 100.0,
         hours = hoursOf.sumOf { it.horasTrabajadas },
         registeredExpenses = personnelCost + materialsCost + otherCost,
-        budget = state.projectBudgets.firstOrNull { it.projectId == projectId }?.amountCents?.div(100.0)
+        budget = projectBudgets.firstOrNull { it.projectId == projectId }?.amountCents?.div(100.0)
     )
 }
 
