@@ -299,7 +299,7 @@ private fun TutorialInicialDialog(onFinish: () -> Unit) {
         title = { Text("Bienvenida · $titulo") },
         text = { Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
             Text("Paso ${paso + 1} de ${pasos.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text(text)
+            Text(texto)
         } },
         confirmButton = { Button(onClick = { if (paso == pasos.lastIndex) onFinish() else paso++ }) {
             Text(if (paso == pasos.lastIndex) "Empezar" else "Continuar")
