@@ -28,11 +28,32 @@ fun filterMovements(
     val words = query.movementKey().split(Regex("\\s+")).filter(String::isNotBlank)
     return movements.asSequence().filter { movement ->
         (kind == "Todos" || (kind == "Ingresos") == movement.income) &&
-            (category == "Todas" || (!movement.income && movement.category.movementKey() == category.movementKey())) &&
+            (category == "Todas" || movement.category.movementKey() == category.movementKey()) &&
             (projectId == null || movement.projectId == projectId) &&
             (fromDate.isBlank() || movement.date >= fromDate) && (toDate.isBlank() || movement.date <= toDate) &&
             words.all { it in "${movement.concept} ${movement.notes} ${movement.category} ${movement.date}".movementKey() }
     }.sortedWith(compareByDescending<HomeMovement> { it.date }.thenByDescending { it.id }).toList()
+}
+
+/**
+ * Filtros de la pantalla Movimientos. Se guardan en el ViewModel para que sigan aplicados al volver
+ * del detalle de un movimiento. [projectId] = [GENERAL_MOVEMENT_PROJECT_ID] muestra solo los generales.
+ */
+data class MovementFilterState(
+    val query: String = "",
+    val kind: String = "Todos",
+    val category: String = "Todas",
+    val fromDate: String = "",
+    val toDate: String = "",
+    val projectId: Long? = null
+) {
+    val activeCount: Int get() = listOf(query.isNotBlank(), kind != "Todos", category != "Todas",
+        fromDate.isNotBlank(), toDate.isNotBlank(), projectId != null).count { it }
+    val datesInvalid: Boolean get() = (fromDate.isNotBlank() && !isIsoDate(fromDate)) || (toDate.isNotBlank() && !isIsoDate(toDate)) ||
+        (fromDate.isNotBlank() && toDate.isNotBlank() && fromDate > toDate)
+
+    fun apply(movements: List<HomeMovement>): List<HomeMovement> =
+        filterMovements(movements, query, kind, category, fromDate, toDate, projectId)
 }
 
 private fun String.movementKey(): String = Normalizer.normalize(trim(), Normalizer.Form.NFD)
