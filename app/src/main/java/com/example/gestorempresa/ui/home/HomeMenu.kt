@@ -15,6 +15,9 @@ import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ShoppingCart
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.material.icons.outlined.Create
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
@@ -32,6 +35,9 @@ fun homeMenuOptions(avisos: Int = 0, avisosUrgentes: Boolean = false): List<Opci
     OpcionMenu(CatalogKind.PROJECTS.name, CatalogKind.PROJECTS.title, Icons.Outlined.Build),
     OpcionMenu(CatalogKind.SUPPLIERS.name, CatalogKind.SUPPLIERS.title, Icons.Outlined.ShoppingCart),
     OpcionMenu(CatalogKind.MATERIALS.name, CatalogKind.MATERIALS.title, Icons.AutoMirrored.Outlined.List),
+    // Economía y actividad diaria
+    OpcionMenu("movements", "Movimientos", ReceiptIcon, separadorAntes = true),
+    OpcionMenu("daily", "Parte diario", Icons.Outlined.Create),
     // Seguimiento y comunicación
     OpcionMenu("obligations", "Avisos", Icons.Outlined.Notifications, contador = avisos, urgente = avisosUrgentes, separadorAntes = true),
     OpcionMenu("tasks", "Tareas", Icons.Outlined.CheckCircle),
@@ -51,6 +57,19 @@ val BarChartIcon: ImageVector by lazy {
             moveTo(5f, 9.2f); horizontalLineToRelative(3f); verticalLineTo(19f); horizontalLineTo(5f); close()
             moveTo(10.6f, 5f); horizontalLineToRelative(2.8f); verticalLineToRelative(14f); horizontalLineToRelative(-2.8f); close()
             moveTo(16.2f, 13f); horizontalLineTo(19f); verticalLineToRelative(6f); horizontalLineToRelative(-2.8f); close()
+        }
+    }.build()
+}
+
+/** Icono de justificante (ticket con líneas) para Movimientos. */
+val ReceiptIcon: ImageVector by lazy {
+    ImageVector.Builder("Receipt", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(6f, 3f); lineTo(18f, 3f); lineTo(18f, 21f); lineTo(16f, 19.5f); lineTo(14f, 21f); lineTo(12f, 19.5f)
+            lineTo(10f, 21f); lineTo(8f, 19.5f); lineTo(6f, 21f); close()
+        }
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round) {
+            moveTo(9f, 8f); lineTo(15f, 8f); moveTo(9f, 11.5f); lineTo(15f, 11.5f); moveTo(9f, 15f); lineTo(13f, 15f)
         }
     }.build()
 }

@@ -37,6 +37,7 @@ import com.example.gestorempresa.ui.detail.DetailScreen
 import com.example.gestorempresa.ui.detail.DetailViewModel
 import com.example.gestorempresa.ui.quickregistration.QuickRegistrationScreen
 import com.example.gestorempresa.ui.navigation.BarraSuperior
+import com.example.gestorempresa.ui.navigation.CampanaAlertas
 import com.example.gestorempresa.ui.navigation.MenuLateral
 import com.example.gestorempresa.ui.navigation.OpcionMenu
 import com.example.gestorempresa.domain.profile.PerfilAdministrador
@@ -94,8 +95,12 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var scheduleReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var movementInitialProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var movementInitialIncome by rememberSaveable(companyId) { mutableStateOf<Boolean?>(null) }
-    var movementInitialList by rememberSaveable(companyId) { mutableStateOf(false) }
     var movementReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
+    // Movimientos: detalle abierto y vuelta a la ficha del proyecto desde «Movimientos del proyecto».
+    var movementDetailId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var movementsReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
+    var filtersBeforeProject by remember(companyId) { mutableStateOf<MovementFilterState?>(null) }
+    val categoryStore = rememberMovementCategoryStore(companyId)
     var projectSectionProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var projectSectionReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var editingMovementId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
@@ -143,12 +148,27 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                 return
             }
         }
-        if (destination == "movement" && movementReturnDetail != null) {
-            val returnDetail = movementReturnDetail!!
-            movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; movementInitialList = false; editingMovementId = null
-            if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
-            destination = returnDetail.kind.name; selectedDetail = returnDetail
-            return
+        if (destination == "movement") {
+            val returnDetail = movementReturnDetail
+            movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; editingMovementId = null
+            if (returnDetail != null) {
+                if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = returnDetail.kind.name; selectedDetail = returnDetail
+                return
+            }
+        }
+        if (destination == "movement-detail" && selectedDetail == null) movementDetailId = null
+        if (destination == "movements" && selectedDetail == null) {
+            val returnDetail = movementsReturnDetail
+            movementsReturnDetail = null
+            // Al salir de los movimientos de un proyecto se recuperan los filtros que había antes.
+            filtersBeforeProject?.let { workspace.movementFilters.value = it }
+            filtersBeforeProject = null
+            if (returnDetail != null) {
+                if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = returnDetail.kind.name; selectedDetail = returnDetail
+                return
+            }
         }
         if (destination == "labor-calendar") {
             val returnDetail = scheduleReturnDetail
@@ -224,7 +244,32 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
             editingFromDetailId = null
         }
     }
-    val alerts = remember(state, warnDays) { state.summary("", "", warnDays = warnDays).listaAlertas }
+    // Un solo cálculo para Inicio, la campana y el menú: los contadores siempre coinciden.
+    val homeSummary = remember(state, warnDays, session.usuario.nombre, session.empresa.nombre) {
+        state.summary(session.usuario.nombre, session.empresa.nombre, warnDays = warnDays)
+    }
+    val alerts = homeSummary.listaAlertas
+    /** Abre directamente lo que hay que resolver: la ficha concreta si se conoce, o su apartado. */
+    fun openAlert(alert: HomeAlert) {
+        val id = alert.elementoId
+        when {
+            alert.destino == "PROJECTS" && id != null && state.projects.any { it.id == id } -> {
+                navigate("PROJECTS"); selectedDetail = CatalogSelection(CatalogKind.PROJECTS, id)
+            }
+            alert.destino == "calendar" && id != null -> {
+                // Documento con caducidad: se abre la ficha a la que pertenece para sustituirlo o revisarlo.
+                val file = state.attachments.firstOrNull { it.id == id }
+                val owner = when (file?.ownerKind) {
+                    "EMPLEADO" -> CatalogKind.EMPLOYEES; "SUBCONTRATADO" -> CatalogKind.SUBCONTRACTORS; "PROYECTO" -> CatalogKind.PROJECTS
+                    "PROVEEDOR" -> CatalogKind.SUPPLIERS; "MATERIAL" -> CatalogKind.MATERIALS; else -> null
+                }
+                if (file != null && owner != null) { navigate(owner.name); selectedDetail = CatalogSelection(owner, file.ownerId) }
+                else navigate("calendar")
+            }
+            alert.destino != null -> navigate(alert.destino)
+            else -> notice = alert
+        }
+    }
     HomeModuleTheme {
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -279,7 +324,11 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                         BarraSuperior(
                             titulo = homeMenuTitle(destination),
                             onAbrirMenu = { scope.launch { drawerState.open() } },
-                            modifier = Modifier.testTag("module-menu")
+                            modifier = Modifier.testTag("module-menu"),
+                            acciones = {
+                                // Campana de Inicio: mismo recuento que «Avisos» del menú; abre la pantalla de alertas.
+                                if (destination == "home") CampanaAlertas(alerts.size, alerts.any { it.urgente }) { navigate("obligations") }
+                            }
                         )
                     }
                     Box(Modifier.weight(1f)) {
@@ -295,7 +344,8 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                     onDelete = { target -> workspace.save({
                                         if (target.ownerKind == "PROYECTO" && target.type == "FOTO") deleteProjectPhoto(target.ownerId, target.id)
                                         else deleteAttachment(target.id)
-                                        storage.delete(target.path)
+                                        // Si otra ficha usa el mismo archivo, se conserva en el móvil.
+                                        if (attachmentsUsingPath(target.path) == 0) storage.delete(target.path)
                                     }) { viewingAttachmentId = null } })
                             }
                             pickingLocationId != null -> {
@@ -316,13 +366,11 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         navigate("project-workers")
                                     },
                                     onOpenProjectExpenses = { projectId ->
-                                        movementInitialProjectId = projectId
-                                        movementInitialIncome = null
-                                        movementInitialList = true
-                                        movementReturnDetail = selectedDetail
-                                        selectedDetail = null
-                                        editingMovementId = null
-                                        navigate("movement")
+                                        // Mismos movimientos que la pantalla general, filtrados por el proyecto: no hay copias.
+                                        if (filtersBeforeProject == null) filtersBeforeProject = workspace.movementFilters.value
+                                        workspace.movementFilters.value = MovementFilterState(projectId = projectId)
+                                        movementsReturnDetail = selectedDetail
+                                        navigate("movements")
                                     },
                                     onOpenProjectMaterials = { projectId ->
                                         projectSectionProjectId = projectId
@@ -355,7 +403,6 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                             movementInitialProjectId = projectId
                                             movementInitialIncome = income
                                             movementReturnDetail = selectedDetail
-                                            selectedDetail = null
                                             editingMovementId = null
                                             navigate("movement")
                                         },
@@ -450,18 +497,45 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") },
                                 onQuickRegistration = { navigate("quick-registration") })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
-                            destination in listOf("employee-new", "employee-edit", "project-new", "movement", "daily") ->
+                            destination == "movements" -> MovementsScreen(workspace, state, categoryStore,
+                                onNew = {
+                                    editingMovementId = null
+                                    movementInitialIncome = when (workspace.movementFilters.value.kind) { "Ingresos" -> true; "Gastos" -> false; else -> null }
+                                    movementInitialProjectId = workspace.movementFilters.value.projectId?.takeIf { it != GENERAL_MOVEMENT_PROJECT_ID }
+                                    movementReturnDetail = null
+                                    navigate("movement")
+                                },
+                                onOpen = { id -> movementDetailId = id; navigate("movement-detail") },
+                                onBack = { goBack() })
+                            destination == "movement" -> formStateHolder.SaveableStateProvider("movement-${editingMovementId ?: "nuevo"}") {
+                                MovementFormScreen(workspace, state, storage, categoryStore,
+                                    editing = editingMovementId?.let { id -> state.movements.firstOrNull { it.id == id } },
+                                    initialProjectId = movementInitialProjectId, initialIncome = movementInitialIncome,
+                                    onOpenAttachment = { viewingAttachmentId = it.id },
+                                    onSaved = { _ ->
+                                        when {
+                                            // Editar desde el detalle o añadir desde un proyecto: se vuelve a donde se estaba.
+                                            editingMovementId != null || movementReturnDetail != null -> goBack()
+                                            // Nuevo movimiento: se vuelve a la lista de movimientos, sin duplicarla en el historial.
+                                            previousDestinations.lastOrNull() == "movements" -> goBack()
+                                            else -> { movementInitialProjectId = null; movementInitialIncome = null; destination = "movements" }
+                                        }
+                                    },
+                                    onBack = { goBack() })
+                            }
+                            destination == "movement-detail" && movementDetailId != null -> MovementDetailScreen(movementDetailId!!, state, workspace, storage,
+                                onEdit = { id -> editingMovementId = id; movementReturnDetail = null; navigate("movement") },
+                                onDeleted = { goBack() },
+                                onOpenAttachment = { viewingAttachmentId = it.id },
+                                onOpenProject = { id -> selectedDetail = CatalogSelection(CatalogKind.PROJECTS, id) },
+                                onBack = { goBack() })
+                            destination in listOf("employee-new", "employee-edit", "project-new", "daily") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     HomeEntryForm(destination, workspace, state, onBack = { goBack() },
                                         onQuickRegistration = { navigate("quick-registration") },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
                                         storage = storage,
-                                        onOpenAttachment = { viewingAttachmentId = it.id },
-                                        initialProjectId = movementInitialProjectId,
-                                        initialIncome = movementInitialIncome,
-                                        initialMovementList = movementInitialList,
-                                        editingMovement = state.movements.firstOrNull { it.id == editingMovementId },
-                                        onEditMovement = { id -> editingMovementId = id })
+                                        onOpenAttachment = { viewingAttachmentId = it.id })
                                 }
                             destination == "record-edit" && editingCatalogItem != null -> EditCatalogItemScreen(
                                 editingCatalogItem!!, state, workspace,
@@ -510,14 +584,20 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         onBack = { goBack() })
                                 }
                             destination == "quick-registration" -> QuickRegistrationScreen(onBack = { goBack() }, homeDatabase = homeDatabase, companyUid = syncUid)
-                            else -> HomeScreen(stateOverride = state.summary(session.usuario.nombre, session.empresa.nombre, warnDays = warnDays),
+                            else -> HomeScreen(stateOverride = homeSummary,
                                 onQuickRegistrationClick = { navigate("quick-registration") },
-                                calendarItems = state.dueItems(),
+                                calendarItems = remember(state) { state.dueItems() },
                                 onEmpleadosClick = { navigate("EMPLOYEES") }, onObrasClick = { navigate("PROJECTS") },
                                 onAltaEmpleado = { navigate("employee-new") }, onNuevaObra = { navigate("project-new") },
-                                onMovimiento = { navigate("movement") }, onParteDiario = { navigate("daily") },
+                                onMovimiento = {
+                                    editingMovementId = null; movementInitialProjectId = null; movementInitialIncome = null; movementReturnDetail = null
+                                    navigate("movement")
+                                },
+                                onParteDiario = { navigate("daily") },
                                 onSectionClick = ::navigate, onRetry = workspace::retry, onOpenAllAlerts = { navigate("obligations") },
-                                onAlertClick = { alert -> alert.destino?.let { navigate(it) } ?: run { notice = alert } })
+                                onOpenCalendar = { navigate("calendar") }, onOpenMovements = { navigate("movements") },
+                                onOpenEvent = { event -> event.target?.let { selectedDetail = it } ?: navigate("calendar") },
+                                onAlertClick = { alert -> openAlert(alert) })
                         }
                     }
                 }

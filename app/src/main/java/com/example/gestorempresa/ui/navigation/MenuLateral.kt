@@ -3,6 +3,13 @@ package com.example.gestorempresa.ui.navigation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -89,7 +96,8 @@ fun MenuLateral(
 
 /** Barra superior con el botón ☰ que abre el menú lateral y el título de la sección actual. */
 @Composable
-fun BarraSuperior(titulo: String, onAbrirMenu: () -> Unit, modifier: Modifier = Modifier) {
+fun BarraSuperior(titulo: String, onAbrirMenu: () -> Unit, modifier: Modifier = Modifier,
+    acciones: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -98,6 +106,27 @@ fun BarraSuperior(titulo: String, onAbrirMenu: () -> Unit, modifier: Modifier = 
         IconButton(onClick = onAbrirMenu) {
             Icon(Icons.Filled.Menu, contentDescription = "Abrir menú")
         }
-        Text(titulo, style = MaterialTheme.typography.titleLarge)
+        Text(titulo, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+        acciones()
+    }
+}
+
+/**
+ * Campana de Inicio con el número real de alertas pendientes (las mismas que cuenta el menú «Avisos»).
+ * La cifra va también en la descripción para lectores de pantalla.
+ */
+@Composable
+fun CampanaAlertas(pendientes: Int, urgente: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.testTag("home-bell").semantics {
+        contentDescription = when (pendientes) { 0 -> "Alertas: ninguna pendiente"; 1 -> "Alertas: 1 pendiente"; else -> "Alertas: $pendientes pendientes" }
+    }) {
+        BadgedBox(badge = {
+            if (pendientes > 0) Badge(containerColor = if (urgente) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                contentColor = if (urgente) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary) {
+                Text(if (pendientes > 99) "99+" else pendientes.toString())
+            }
+        }) {
+            Icon(Icons.Outlined.Notifications, contentDescription = null)
+        }
     }
 }

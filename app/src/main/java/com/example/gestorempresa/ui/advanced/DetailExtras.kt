@@ -137,7 +137,7 @@ private fun ProjectPrimaryAccesses(projectId: Long, onWorkers: (Long) -> Unit, o
             Text("Accesos del proyecto", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onWorkers(projectId) }, modifier = Modifier.weight(1f)) { Text("Trabajadores") }
-                OutlinedButton(onClick = { onExpenses(projectId) }, modifier = Modifier.weight(1f)) { Text("Gastos") }
+                OutlinedButton(onClick = { onExpenses(projectId) }, modifier = Modifier.weight(1f)) { Text("Movimientos") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { onMaterials(projectId) }, modifier = Modifier.weight(1f)) { Text("Materiales") }

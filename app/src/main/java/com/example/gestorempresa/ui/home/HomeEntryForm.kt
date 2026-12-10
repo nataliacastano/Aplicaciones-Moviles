@@ -69,33 +69,7 @@ internal fun formatMovementAmount(amountCents: Long, income: Boolean): String {
     return (if (income) "+" else "−") + currency.format(value)
 }
 
-private fun periodLabel(type: String): String = when (type) {
-    "DIARIO" -> "Día"; "SEMANAL" -> "Semana"; "MENSUAL" -> "Mes"; "PERSONALIZADO" -> "Periodo personalizado"; else -> "Una operación"
-}
-
-private fun periodRange(type: String, start: String, customEnd: String): Pair<String, String>? = try {
-    val first = LocalDate.parse(start)
-    val last = when (type) {
-        "DIARIO" -> first
-        "SEMANAL" -> first.plusDays(6)
-        "MENSUAL" -> YearMonth.from(first).atEndOfMonth()
-        "PERSONALIZADO" -> LocalDate.parse(customEnd)
-        else -> first
-    }
-    first.toString() to last.toString()
-} catch (_: Exception) { null }
-
-private fun hasOverlappingIncome(movements: List<HomeMovement>, projectId: Long, income: Boolean?, type: String,
-    start: String, end: String, editingId: Long?): Boolean {
-    if (income != true) return false
-    val isSummary = type != "OPERACION"
-    return movements.asSequence().filter { it.income && it.projectId == projectId && it.id != editingId }.any { existing ->
-        val existingSummary = existing.periodType != "OPERACION"
-        val existingStart = existing.periodStart ?: existing.date
-        val existingEnd = existing.periodEnd ?: existing.date
-        (isSummary || existingSummary) && start <= existingEnd && existingStart <= end
-    }
-}
+// El registro, la lista y el detalle de movimientos están en MovementForm.kt y MovementsScreen.kt.
 
 internal fun spanishDniError(value: String): String? = EmployeeOptionalFields.spanishDniError(value)
 
@@ -104,12 +78,9 @@ internal fun validSpanishDni(value: String): Boolean = spanishDniError(value) ==
 @Composable
 fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspaceState, onBack: () -> Unit,
     onQuickRegistration: () -> Unit = {},
-    editingEmployee: EmpleadoEntity? = null, storage: AttachmentStorage? = null, onOpenAttachment: (HomeAttachment) -> Unit = {}, initialProjectId: Long? = null,
-    initialIncome: Boolean? = null, editingMovement: HomeMovement? = null, onEditMovement: (Long?) -> Unit = {},
-    initialMovementList: Boolean = false) {
-    var showMovementList by rememberSaveable(initialMovementList) { mutableStateOf(initialMovementList) }
-    key(kind, editingEmployee?.id, editingMovement?.id) {
-        var title by rememberSaveable { mutableStateOf(editingMovement?.concept ?: editingEmployee?.nombre.orEmpty()) }
+    editingEmployee: EmpleadoEntity? = null, storage: AttachmentStorage? = null, onOpenAttachment: (HomeAttachment) -> Unit = {}) {
+    key(kind, editingEmployee?.id) {
+        var title by rememberSaveable { mutableStateOf(editingEmployee?.nombre.orEmpty()) }
         var surname by rememberSaveable { mutableStateOf(editingEmployee?.apellidos.orEmpty()) }
         var trade by rememberSaveable { mutableStateOf(editingEmployee?.oficio.orEmpty()) }
         var type by rememberSaveable { mutableStateOf(editingEmployee?.tipoEmpleado?.let { if (it == "FIJO") "COMPLETO" else it } ?: if (kind == "project-new") "SERVICIO" else "COMPLETO") }
@@ -131,29 +102,11 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         var location by rememberSaveable { mutableStateOf("") }
         var locationLatitude by rememberSaveable { mutableStateOf<Double?>(null) }
         var locationLongitude by rememberSaveable { mutableStateOf<Double?>(null) }
-        var date by rememberSaveable(initialProjectId) { mutableStateOf(editingMovement?.periodStart ?: editingMovement?.date ?: LocalDate.now().toString()) }
+        var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
         var endDate by rememberSaveable { mutableStateOf("") }
-        var amount by rememberSaveable { mutableStateOf(editingMovement?.amountCents?.let { "%d.%02d".format(it / 100, it % 100) }.orEmpty()) }
+        var amount by rememberSaveable { mutableStateOf("") }
         var rate by rememberSaveable { mutableStateOf("0") }
-        var income by rememberSaveable(initialIncome) { mutableStateOf(editingMovement?.income ?: initialIncome ?: false) }
-        var movementCategory by rememberSaveable { mutableStateOf(editingMovement?.category?.takeIf { it != "INGRESO" } ?: "OTRO") }
-        var customMovementCategory by rememberSaveable { mutableStateOf("") }
-        var movementQuery by rememberSaveable { mutableStateOf("") }
-        var movementKindFilter by rememberSaveable { mutableStateOf("Todos") }
-        var movementCategoryFilter by rememberSaveable { mutableStateOf("Todas") }
-        var movementFromDate by rememberSaveable { mutableStateOf("") }
-        var movementToDate by rememberSaveable { mutableStateOf("") }
-        var movementProjectFilter by rememberSaveable(initialProjectId) { mutableStateOf(initialProjectId) }
-        var selectedMovementId by rememberSaveable { mutableStateOf<Long?>(null) }
-        var movementMenuId by rememberSaveable { mutableStateOf<Long?>(null) }
-        var exportRows by remember { mutableStateOf(emptyList<MovementExportRow>()) }
-        var exportAttachments by remember { mutableStateOf(emptyList<HomeAttachment>()) }
-        var exportError by remember { mutableStateOf<String?>(null) }
-        var projectId by rememberSaveable(initialProjectId) { mutableStateOf(editingMovement?.projectId ?: initialProjectId) }
-        var periodType by rememberSaveable { mutableStateOf(editingMovement?.periodType ?: "OPERACION") }
-        var periodEnd by rememberSaveable { mutableStateOf(editingMovement?.periodEnd.orEmpty()) }
-        var movementNotes by rememberSaveable { mutableStateOf(editingMovement?.notes.orEmpty()) }
-        var deleteMovementId by rememberSaveable { mutableStateOf<Long?>(null) }
+        var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
         var employeeId by rememberSaveable { mutableStateOf<Long?>(null) }
         var error by rememberSaveable { mutableStateOf<String?>(null) }
         var attemptedSave by rememberSaveable { mutableStateOf(false) }
@@ -165,18 +118,6 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         val context = LocalContext.current
         var pendingDocuments by rememberSaveable { mutableStateOf(emptyList<List<String>>()) }
         var pendingDocumentName by rememberSaveable { mutableStateOf("") }
-        val xlsxLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) { uri ->
-            if (uri != null) coroutineScope.launch {
-                try { withContext(kotlinx.coroutines.Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(movementWorkbook(exportRows)) } ?: error("No se pudo abrir el archivo de destino.") } }
-                catch (_: Exception) { exportError = "No se pudo exportar el archivo XLSX." }
-            }
-        }
-        val zipLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-            if (uri != null) coroutineScope.launch {
-                try { withContext(kotlinx.coroutines.Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(movementArchive(exportRows, exportAttachments)) } ?: error("No se pudo abrir el archivo de destino.") } }
-                catch (_: Exception) { exportError = "No se pudo crear el ZIP de movimientos y justificantes." }
-            }
-        }
         val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 coroutineScope.launch {
@@ -199,7 +140,6 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             "employee-new" -> "Alta de empleado"
             "employee-edit" -> "Editar empleado"
             "project-new" -> if (type == "SERVICIO") "Nuevo servicio" else "Nuevo proyecto"
-            "movement" -> when { showMovementList -> "Movimientos"; editingMovement != null -> "Editar movimiento"; else -> "Registrar ingreso o gasto" }
             else -> "Parte diario"
         }
         fun resetEntryDraft() {
@@ -214,28 +154,15 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             phoneRegion = InternationalPhones.restore("").region; phone = ""
             client = ""; location = ""; locationLatitude = null; locationLongitude = null
             date = LocalDate.now().toString(); endDate = ""; amount = ""; rate = "0"
-            income = initialIncome ?: false; movementCategory = "OTRO"; customMovementCategory = ""
-            projectId = initialProjectId; periodType = "OPERACION"; periodEnd = ""; movementNotes = ""
+            projectId = null
             employeeId = null; error = null; attemptedSave = false; vm.saveError.value = null
         }
         fun leaveForm() {
-            if (kind != "movement" && editingEmployee != null) {
+            if (editingEmployee != null) {
                 onBack()
                 return
             }
-            if (kind == "movement" && initialMovementList) {
-                if (showMovementList) {
-                    onEditMovement(null)
-                    onBack()
-                } else {
-                    resetEntryDraft()
-                    onEditMovement(null)
-                    showMovementList = true
-                }
-                return
-            }
             resetEntryDraft()
-            if (kind == "movement") onEditMovement(null)
             onBack()
         }
         fun finishBasicEntry() {
@@ -251,10 +178,6 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 }
             }
             Text(titleText, style = MaterialTheme.typography.headlineMedium)
-            if (kind == "movement" && !showMovementList) TextButton(onClick = { showMovementList = true }) {
-                Text("Ver movimientos registrados")
-            }
-            if (kind != "movement" || !showMovementList) {
             if (state.loading) CircularProgressIndicator()
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error); Button(onClick = vm::retry) { Text("Reintentar") } }
             if (kind == "employee-new" || kind == "employee-edit") {
@@ -340,55 +263,11 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 val available = state.projects.filter { it.estado == "ACTIVO" }
                 SelectionField("Servicio / proyecto", projectId, available.map { it.id to it.titulo }, !saving) { projectId = it }
                 if (available.isEmpty()) Text("Primero crea un servicio o proyecto desde Inicio.", color = MaterialTheme.colorScheme.secondary)
-                if (kind == "movement") {
-                    Text("Registra el dinero cobrado o un gasto asociado al servicio/proyecto. El presupuesto acordado se guarda aparte y no cuenta como ingreso.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    ChoiceField("Tipo de movimiento", if (income) "Ingreso" else "Gasto", listOf("Ingreso", "Gasto"), !saving) { income = it == "Ingreso" }
-                    EntryField("Concepto *", title, { title = it }, !saving)
-                    EntryField("Importe en euros *", amount, { amount = it }, !saving)
-                    if (income == true) {
-                        ChoiceField("Periodo del cobro", periodLabel(periodType), listOf("Una operación", "Día", "Semana", "Mes", "Periodo personalizado"), !saving) {
-                            periodType = when (it) { "Día" -> "DIARIO"; "Semana" -> "SEMANAL"; "Mes" -> "MENSUAL"; "Periodo personalizado" -> "PERSONALIZADO"; else -> "OPERACION" }
-                            periodEnd = ""
-                        }
-                        Text("Cada ingreso se registra una sola vez. No se generan cobros futuros automáticamente.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (periodType == "PERSONALIZADO") DateEntryField("Fin del periodo (AAAA-MM-DD) *", periodEnd, { periodEnd = it }, !saving, attemptedSave)
-                    } else if (income == false) {
-                        val existingCategories = remember(state.movements) { movementCategories(state.movements) }
-                        ChoiceField("Categoría", movementCategory,
-                            (existingCategories + "Nueva categoría…").distinct(), !saving) {
-                            movementCategory = it
-                            if (it != "Nueva categoría…") customMovementCategory = ""
-                        }
-                        if (movementCategory == "Nueva categoría…") EntryField("Nueva categoría *", customMovementCategory,
-                            { customMovementCategory = it }, !saving)
-                    }
-                    DateEntryField(if (income == true) "Fecha del cobro / inicio del periodo (AAAA-MM-DD) *" else "Fecha (AAAA-MM-DD) *", date, { date = it }, !saving, attemptedSave)
-                    OutlinedTextField(movementNotes, { movementNotes = it }, label = { Text("Notas (opcional)") }, minLines = 2, enabled = !saving, modifier = Modifier.fillMaxWidth())
-                    Text(if (income == true) "Justificante del ingreso (opcional)" else "Justificante del gasto (opcional)", style = MaterialTheme.typography.labelLarge)
-                    if (pendingDocuments.isNotEmpty()) pendingDocuments.forEach { item ->
-                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text(item[1], Modifier.weight(1f), maxLines = 1)
-                            TextButton(enabled = !saving, onClick = {
-                                runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(item[0]), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                                pendingDocuments = pendingDocuments.filterNot { it[0] == item[0] }
-                            }) { Text("Quitar") }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(enabled = !saving && storage != null, onClick = {
-                            pendingDocumentName = ""
-                            documentPicker.launch(arrayOf("application/pdf", "application/msword",
-                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel",
-                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream"))
-                        }) { Text("Adjuntar justificante") }
-                    }
-                } else {
                     DateEntryField("Fecha (AAAA-MM-DD) *", date, { date = it }, !saving, attemptedSave)
                     SelectionField("Empleado", employeeId, state.employees.filter { it.activo }.map { it.id to "${it.nombre} ${it.apellidos}" }, !saving) { employeeId = it }
                     if (state.employees.isEmpty()) Text("Primero da de alta un empleado desde Inicio.", color = MaterialTheme.colorScheme.secondary)
                     EntryField("Horas trabajadas *", amount, { amount = it }, !saving)
                     EntryField("Coste por hora en euros (0 si no se conoce)", rate, { rate = it }, !saving)
-                }
             }
             (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(enabled = !saving && !state.loading && state.error == null,
@@ -446,55 +325,10 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                             val p = projectId
                             val e = employeeId
                             val numeric = positiveNumber(amount)
-                            val cents = moneyCents(amount)
                             val hourly = rate.replace(',', '.').toDoubleOrNull()
                             if (p == null || state.projects.none { it.id == p && it.estado == "ACTIVO" }) error = "Selecciona un servicio o proyecto activo."
                             else if (!validDate(date)) error = "Introduce una fecha válida con formato AAAA-MM-DD."
-                            else if (kind == "movement") {
-                                val isIncome = income == true
-                                val range = if (isIncome) periodRange(periodType, date, periodEnd) else date to date
-                                if (title.isBlank() || cents == null) error = "Indica el concepto y un importe positivo con un máximo de dos decimales."
-                                else if (!validDate(date) || range == null || !validDate(range.second) || range.second < range.first) error = "Revisa las fechas del movimiento y del periodo."
-                                else if (hasOverlappingIncome(state.movements, p, isIncome, periodType, range.first, range.second, editingMovement?.id)) error = "Este periodo se solapa con otro ingreso registrado. Revisa los movimientos del servicio para evitar duplicados."
-                else if (!isIncome && (if (movementCategory == "Nueva categoría…") customMovementCategory.trim() else movementCategory).isBlank()) error = "Indica una categoría para el gasto."
-                                else {
-                                    val movement = HomeMovement(id = editingMovement?.id ?: 0, projectId = p, concept = title.trim(), amountCents = cents,
-                                        income = isIncome, date = if (isIncome && periodType != "OPERACION") range.second else date,
-                                        category = if (isIncome) "INGRESO" else if (movementCategory == "Nueva categoría…") customMovementCategory.trim() else movementCategory,
-                                        periodType = if (isIncome) periodType else "OPERACION",
-                                        periodStart = if (isIncome && periodType != "OPERACION") range.first else null,
-                                        periodEnd = if (isIncome && periodType != "OPERACION") range.second else null, notes = movementNotes.trim())
-                                    if (movement == editingMovement && pendingDocuments.isEmpty()) {
-                                        onEditMovement(null)
-                                        showMovementList = true
-                                    }
-                                    else vm.save({
-                                        val attachmentStorage = storage
-                                        val receipts = mutableListOf<HomeAttachment>()
-                                        try {
-                                            pendingDocuments.forEach { item ->
-                                                val stored = requireNotNull(attachmentStorage) { "No hay almacenamiento disponible para el justificante." }
-                                                    .importUri(Uri.parse(item[0]), "justificante_movimiento")
-                                                receipts += HomeAttachment(ownerKind = "MOVIMIENTO", ownerId = movement.id,
-                                                    type = "DOCUMENTO", category = "FACTURA", name = item[1],
-                                                    description = item[2], path = stored.path, mimeType = item[3], createdAt = LocalDate.now().toString())
-                                            }
-                                            if (editingMovement == null) addMovementWithReceipts(movement, receipts)
-                                            else updateMovementWithReceipts(movement, receipts)
-                                        } catch (e: Exception) {
-                                            receipts.forEach { attachmentStorage?.delete(it.path) }
-                                            throw e
-                                        }
-                                    }) {
-                                        pendingDocuments.forEach { item -> runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(item[0]), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
-                                        pendingDocuments = emptyList()
-                                        resetEntryDraft()
-                                        onEditMovement(null)
-                                        showMovementList = true
-                                        Toast.makeText(context, "Movimiento guardado", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            } else if (e == null || state.employees.none { it.id == e && it.activo }) error = "Selecciona un empleado activo."
+                            else if (e == null || state.employees.none { it.id == e && it.activo }) error = "Selecciona un empleado activo."
                             else if (numeric == null || numeric > 24 || hourly == null || !hourly.isFinite() || hourly < 0 || hourly > 1_000_000) error = "Las horas deben estar entre 0 y 24 y el coste por hora no puede ser negativo."
                             else if (date > LocalDate.now().toString()) error = "No se pueden registrar horas trabajadas en una fecha futura."
                             else if (state.hours.filter { it.empleadoId == e && it.fecha == date }.sumOf { it.horasTrabajadas } + numeric > 24) error = "Este empleado superaría las 24 horas registradas en el día."
@@ -502,134 +336,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                         }
                     }
                 }, modifier = Modifier.fillMaxWidth()) { Text(if (saving) "Guardando…" else "Guardar") }
-            }
-            if (kind == "movement" && showMovementList) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = {
-                        onEditMovement(null)
-                        showMovementList = false
-                        resetEntryDraft()
-                    }) { Text("Nuevo movimiento") }
-                }
-                (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                OutlinedTextField(movementQuery, { movementQuery = it }, label = { Text("Buscar concepto o nota") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text("Filtros", style = MaterialTheme.typography.labelLarge)
-                ChoiceField("Tipo", movementKindFilter, listOf("Todos", "Ingresos", "Gastos"), true) { movementKindFilter = it }
-                val categoryFilters = remember(state.movements) { listOf("Todas") + movementCategories(state.movements) }
-                ChoiceField("Categoría", movementCategoryFilter, categoryFilters, true) { movementCategoryFilter = it }
-                DateEntryField("Desde (AAAA-MM-DD)", movementFromDate, { movementFromDate = it }, true)
-                DateEntryField("Hasta (AAAA-MM-DD)", movementToDate, { movementToDate = it }, true)
-                SelectionField("Servicio o proyecto", movementProjectFilter,
-                    state.projects.map { it.id to "${it.titulo} · ${if (it.tipo == "PROYECTO") "Proyecto" else "Servicio"}" }, true) { movementProjectFilter = it }
-                if (movementProjectFilter != null) TextButton(onClick = { movementProjectFilter = null }) { Text("Todos los servicios y proyectos") }
-                val visibleMovements = remember(state.movements, movementQuery, movementKindFilter, movementCategoryFilter,
-                    movementFromDate, movementToDate, movementProjectFilter) {
-                    filterMovements(state.movements, movementQuery, movementKindFilter, movementCategoryFilter,
-                        movementFromDate, movementToDate, movementProjectFilter)
-                }
-                val activeMovementFilterCount = listOf(
-                    movementQuery.isNotBlank(), movementKindFilter != "Todos", movementCategoryFilter != "Todas",
-                    movementFromDate.isNotBlank(), movementToDate.isNotBlank(), movementProjectFilter != null
-                ).count { it }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("${visibleMovements.size} movimientos${if (activeMovementFilterCount > 0) " · $activeMovementFilterCount filtros activos" else ""}",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (activeMovementFilterCount > 0) TextButton(onClick = {
-                        movementQuery = ""; movementKindFilter = "Todos"; movementCategoryFilter = "Todas"
-                        movementFromDate = ""; movementToDate = ""; movementProjectFilter = null
-                    }) { Text("Restablecer") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(enabled = visibleMovements.isNotEmpty(), onClick = {
-                        exportError = null
-                        exportRows = visibleMovements.map { movement -> MovementExportRow(movement,
-                            state.projects.firstOrNull { it.id == movement.projectId }?.titulo.orEmpty()) }
-                        xlsxLauncher.launch("movimientos_${LocalDate.now()}.xlsx")
-                    }) { Text("Exportar XLSX") }
-                    OutlinedButton(enabled = visibleMovements.isNotEmpty(), onClick = {
-                        exportError = null
-                        exportRows = visibleMovements.map { movement -> MovementExportRow(movement,
-                            state.projects.firstOrNull { it.id == movement.projectId }?.titulo.orEmpty()) }
-                        val selectedIds = visibleMovements.mapTo(mutableSetOf()) { it.id }
-                        exportAttachments = state.attachments.filter { it.ownerKind == "MOVIMIENTO" && it.ownerId in selectedIds && it.type == "DOCUMENTO" }
-                        zipLauncher.launch("movimientos_y_justificantes_${LocalDate.now()}.zip")
-                    }) { Text("Exportar ZIP") }
-                }
-                exportError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (visibleMovements.isEmpty()) Text("No hay movimientos que coincidan. Ajusta o limpia los filtros.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                visibleMovements.forEach { movement ->
-                    val projectTitle = state.projects.firstOrNull { it.id == movement.projectId }?.titulo.orEmpty()
-                    Card(Modifier.fillMaxWidth().clickable { selectedMovementId = movement.id }) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(movement.concept, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                Text("${movement.date} · ${if (movement.income) "Ingreso" else "Gasto · ${movement.category}"}",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                if (projectTitle.isNotBlank()) Text(projectTitle, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                            }
-                            Text(formatMovementAmount(movement.amountCents, movement.income), style = MaterialTheme.typography.titleSmall,
-                                color = if (movement.income) Color(0xFF218C5B) else Color(0xFFC43D4D), maxLines = 1)
-                            Box {
-                                IconButton(onClick = { movementMenuId = movement.id }) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Acciones del movimiento")
-                                }
-                                DropdownMenu(expanded = movementMenuId == movement.id, onDismissRequest = { movementMenuId = null }) {
-                                    DropdownMenuItem(text = { Text("Editar") }, onClick = {
-                                        movementMenuId = null; onEditMovement(movement.id); showMovementList = false
-                                    })
-                                    DropdownMenuItem(text = { Text("Eliminar") }, onClick = {
-                                        movementMenuId = null; deleteMovementId = movement.id
-                                    })
-                                }
-                            }
-                        }
-                    }
-                }
-                val selectedMovement = state.movements.firstOrNull { it.id == selectedMovementId }
-                if (selectedMovement != null) {
-                    val selectedProject = state.projects.firstOrNull { it.id == selectedMovement.projectId }
-                    val selectedReceipts = state.attachments.filter { it.ownerKind == "MOVIMIENTO" && it.ownerId == selectedMovement.id && it.type == "DOCUMENTO" }
-                    AlertDialog(onDismissRequest = { selectedMovementId = null },
-                        title = { Text(if (selectedMovement.income) "Detalle del ingreso" else "Detalle del gasto") },
-                        text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(selectedMovement.concept)
-                            Text("${selectedMovement.date} · ${formatMovementAmount(selectedMovement.amountCents, selectedMovement.income)}")
-                            if (!selectedMovement.income) Text("Categoría: ${selectedMovement.category}")
-                            selectedProject?.let { Text("${if (it.tipo == "PROYECTO") "Proyecto" else "Servicio"}: ${it.titulo}") }
-                            if (selectedMovement.notes.isNotBlank()) Text(selectedMovement.notes)
-                            selectedReceipts.forEach { receipt -> TextButton(onClick = { onOpenAttachment(receipt) }) {
-                                Text("Abrir justificante · ${receipt.name}")
-                            } }
-                        } },
-                        confirmButton = { TextButton(onClick = {
-                            selectedMovementId = null; onEditMovement(selectedMovement.id); showMovementList = false
-                        }) { Text("Editar") } },
-                        dismissButton = { Row {
-                            TextButton(onClick = { selectedMovementId = null }) { Text("Cerrar") }
-                            TextButton(onClick = { selectedMovementId = null; deleteMovementId = selectedMovement.id }) { Text("Eliminar") }
-                        } })
-                }
-                if (deleteMovementId != null) AlertDialog(onDismissRequest = { deleteMovementId = null },
-                    title = { Text("Eliminar movimiento") },
-                    text = { Text("Esta acción quitará el movimiento y sus justificantes. No se puede deshacer.") },
-                    confirmButton = { TextButton(enabled = !saving, onClick = {
-                        val id = deleteMovementId ?: return@TextButton
-                        val receiptPaths = state.attachments.filter { it.ownerKind == "MOVIMIENTO" && it.ownerId == id }.map { it.path }
-                        vm.save({ deleteMovementAndReceipts(id) }) {
-                            receiptPaths.forEach { path -> coroutineScope.launch { storage?.delete(path) } }
-                            deleteMovementId = null; onEditMovement(null); showMovementList = true
-                            Toast.makeText(context, "Movimiento eliminado", Toast.LENGTH_SHORT).show()
-                        }
-                    }) { Text("Eliminar") } },
-                    dismissButton = { TextButton(onClick = { deleteMovementId = null }) { Text("Cancelar") } })
-            } else if (kind == "daily") {
+            if (kind == "daily") {
                 Text("Últimos partes", style = MaterialTheme.typography.titleMedium)
                 state.hours.take(20).forEach { hours ->
                     val employee = state.employees.firstOrNull { it.id == hours.empleadoId }
