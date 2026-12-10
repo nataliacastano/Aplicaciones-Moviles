@@ -25,7 +25,8 @@ function browser(uid = 'phase1-browser') {
 }
 
 before(async () => {
-  const rules = await readFile(new URL('./firestore-phase1-dev.rules', import.meta.url), 'utf8');
+  const rulesFile = process.env.QUICK_REGISTRATION_RULES || './firestore-phase1-dev.rules';
+  const rules = await readFile(new URL(rulesFile, import.meta.url), 'utf8');
   env = await initializeTestEnvironment({ projectId, firestore: {
     host: process.env.QUICK_REGISTRATION_FIRESTORE_HOST || '127.0.0.1', port: firestorePort, rules
   } });
@@ -33,6 +34,44 @@ before(async () => {
 after(async () => env?.cleanup());
 
 describe('Regresión reglas combinadas Fase 1', () => {
+  it('conserva los permisos publicados del propietario sin exigir correo verificado', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `authProfiles/${ownerUid}`), {
+        nombre: 'Admin', apellidos: 'Prueba', empresaId: ownerUid, empresaNombre: 'Empresa Prueba',
+        sector: 'Otro', creadaEn: 1, telefono: '', dni: '', cargo: '',
+      });
+      await setDoc(doc(db, `companyData/${ownerUid}/records/existing-unverified`), {
+        kind: 'employee', identity: 'empleado-previo', payload: '{}', hash: 'a'.repeat(64),
+        revision: 1, deleted: false, updatedAt: new Date(), deviceId: 'regression-test',
+      });
+      await setDoc(doc(db, `companyData/${ownerUid}/conflicts/existing-unverified`), {
+        sourceRecordId: 'employee:1', kind: 'employee', identity: 'empleado-1', payload: '{}',
+        hash: 'b'.repeat(64), deviceId: 'regression-test', createdAt: new Date(),
+      });
+    });
+    const unverifiedOwner = env.authenticatedContext(ownerUid, {
+      email_verified: false,
+      firebase: { sign_in_provider: 'password' },
+    }).firestore();
+    await assertSucceeds(getDoc(doc(unverifiedOwner, `authProfiles/${ownerUid}`)));
+    await assertSucceeds(updateDoc(doc(unverifiedOwner, `authProfiles/${ownerUid}`), { nombre: 'Administradora' }));
+    await assertSucceeds(getDoc(doc(unverifiedOwner, `companyData/${ownerUid}/records/existing-unverified`)));
+    await assertSucceeds(setDoc(doc(unverifiedOwner, `companyData/${ownerUid}/records/new-unverified`), {
+      kind: 'employee', identity: 'empleado-nuevo', payload: '{}', hash: 'c'.repeat(64),
+      revision: 1, deleted: false, updatedAt: serverTimestamp(), deviceId: 'regression-test',
+    }));
+    await assertSucceeds(getDoc(doc(unverifiedOwner, `companyData/${ownerUid}/conflicts/existing-unverified`)));
+    await assertSucceeds(setDoc(doc(unverifiedOwner, `companyData/${ownerUid}/conflicts/new-unverified`), {
+      sourceRecordId: 'employee:2', kind: 'employee', identity: 'empleado-2', payload: '{}',
+      hash: 'd'.repeat(64), deviceId: 'regression-test', createdAt: serverTimestamp(),
+    }));
+    const anonymousDb = browser('phase1-anonymous-cannot-read-legacy-data');
+    await assertFails(getDoc(doc(anonymousDb, `authProfiles/${ownerUid}`)));
+    await assertFails(getDoc(doc(anonymousDb, `companyData/${ownerUid}/records/existing-unverified`)));
+    await assertFails(getDoc(doc(anonymousDb, `companyData/${ownerUid}/conflicts/existing-unverified`)));
+  });
+
   it('el propietario conserva lectura y escritura válidas, sin acceso entre empresas', async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), `authProfiles/${ownerUid}`), { empresaId: ownerUid });
@@ -70,14 +109,30 @@ describe('Regresión reglas combinadas Fase 1', () => {
 
   it('el navegador puede comprobar su propio envío repetido sin poder sobrescribirlo', async () => {
     const retryCompanyUid = 'phase1-retry-company';
+    const retryCode = 'EEEEEEEEEEEEEEEEEEEEEEEEEE';
+    const now = Date.now();
+    const sessionExpiry = Timestamp.fromMillis(now + 60 * 60 * 1000);
     await env.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), `companyData/${retryCompanyUid}/quickInbox/retry-own`), {
-        companyUid: retryCompanyUid, sessionId: 'session-own', browserUid: 'phase1-browser',
+      const db = ctx.firestore();
+      await setDoc(doc(db, `quickInvitations/${retryCode}`), {
+        companyUid: retryCompanyUid, ownerUid: retryCompanyUid, durationMinutes: 120,
+        createdAt: Timestamp.fromMillis(now - 10 * 60 * 1000), expiresAt: Timestamp.fromMillis(now - 5 * 60 * 1000),
+        status: 'AUTHORIZED', browserUid: 'phase1-browser', claimedAt: Timestamp.fromMillis(now - 9 * 60 * 1000),
+        confirmedBy: retryCompanyUid, authorizedAt: Timestamp.fromMillis(now - 8 * 60 * 1000),
+      });
+      await setDoc(doc(db, `companyData/${retryCompanyUid}/quickInvitationLocks/active`), { invitationId: retryCode });
+      await setDoc(doc(db, `companyData/${retryCompanyUid}/quickSessions/${retryCode}`), {
+        companyUid: retryCompanyUid, ownerUid: retryCompanyUid, browserUid: 'phase1-browser', invitationId: retryCode,
+        durationMinutes: 120, startedAt: Timestamp.fromMillis(now - 8 * 60 * 1000), expiresAt: sessionExpiry,
+        active: true, clientClosed: false, recordCount: 1, lastSubmissionId: 'retry-own',
+      });
+      await setDoc(doc(db, `companyData/${retryCompanyUid}/quickInbox/retry-own`), {
+        companyUid: retryCompanyUid, sessionId: retryCode, browserUid: 'phase1-browser',
         submissionId: 'retry-own', kind: 'supplier', data: { nombreEmpresa: 'Proveedor ficticio' },
         submittedAt: new Date(), status: 'PENDING',
       });
-      await setDoc(doc(ctx.firestore(), `companyData/${retryCompanyUid}/quickInbox/retry-other`), {
-        companyUid: retryCompanyUid, sessionId: 'session-other', browserUid: 'other-browser',
+      await setDoc(doc(db, `companyData/${retryCompanyUid}/quickInbox/retry-other`), {
+        companyUid: retryCompanyUid, sessionId: retryCode, browserUid: 'other-browser',
         submissionId: 'retry-other', kind: 'supplier', data: { nombreEmpresa: 'Otro proveedor ficticio' },
         submittedAt: new Date(), status: 'PENDING',
       });

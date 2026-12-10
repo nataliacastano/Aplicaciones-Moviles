@@ -34,27 +34,31 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
     // Replay closes the race where an invite is created before the observation collector subscribes.
     private val createdInvitationIds = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 8)
     override val enabled: Boolean
+        get() = (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank())
+            || (!BuildConfig.DEBUG && BuildConfig.QUICK_REGISTRATION_ENABLED)
+    private val usingEmulators: Boolean
         get() = BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()
     override val configuredWebBaseUrl: String
         get() = if (enabled) BuildConfig.QUICK_REGISTRATION_WEB_BASE_URL else ""
 
     private val auth: FirebaseAuth
         get() {
-            if (!enabled) throw QuickRegistrationFailure("La vinculación solo está disponible con los emuladores locales.")
-            val app = identity.firebaseApp() ?: throw QuickRegistrationFailure("No se pudo inicializar el entorno de pruebas.")
-            if (app.options.projectId != "demo-registro-rapido") throw QuickRegistrationFailure("El proyecto local no coincide con la PoC.")
+            if (!enabled) throw QuickRegistrationFailure("El Registro rápido no está habilitado para esta variante.")
+            val app = identity.firebaseApp() ?: throw QuickRegistrationFailure(if (usingEmulators)
+                "No se pudo inicializar el entorno de pruebas." else "No se pudo inicializar Firebase para la empresa.")
+            val expectedProject = if (usingEmulators) "demo-registro-rapido" else BuildConfig.FIREBASE_PROJECT_ID
+            if (app.options.projectId != expectedProject) throw QuickRegistrationFailure("El proyecto Firebase no coincide con esta compilación.")
             return FirebaseAuth.getInstance(app)
         }
     private val db: FirebaseFirestore
         get() {
-            if (BuildConfig.AUTH_EMULATOR_HOST.isBlank()) throw QuickRegistrationFailure("Firestore Emulator no está configurado.")
             return FirebaseFirestoreProvider.get(auth.app)
         }
 
     override fun observe(): Flow<QuickRegistrationState> = callbackFlow {
         if (!enabled) {
             trySend(QuickRegistrationState(phase = QuickRegistrationPhase.DISABLED,
-                message = "Esta función solo está habilitada en la compilación de desarrollo conectada a Firebase Emulator Suite."))
+                message = "El Registro rápido no está habilitado para esta variante. Usa la versión configurada para el entorno autorizado."))
             close()
             return@callbackFlow
         }
@@ -268,7 +272,7 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
 
     private fun DocumentSnapshot?.toQuickState(inviteId: String, session: DocumentSnapshot?): QuickRegistrationState {
         if (this == null || !exists()) return QuickRegistrationState(phase = QuickRegistrationPhase.ERROR,
-            invitationId = inviteId, message = "No se encuentra la invitación en el emulador.")
+            invitationId = inviteId, message = if (usingEmulators) "No se encuentra la invitación en el emulador." else "No se encuentra la invitación.")
         val duration = getLong("durationMinutes")?.toInt() ?: 120
         val inviteExpiry = getTimestamp("expiresAt")?.toDate()?.time
         val sessionExpiry = session?.getTimestamp("expiresAt")?.toDate()?.time
@@ -299,16 +303,23 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
     private fun Throwable.userMessage(): String = when {
         this is QuickRegistrationFailure -> message.orEmpty()
         this is FirebaseNetworkException -> firestoreConnectionHelp()
-        this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> "Firebase ha rechazado la operación. Comprueba la cuenta verificada y las reglas experimentales del emulador."
+        this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> if (usingEmulators)
+            "Firebase ha rechazado la operación. Comprueba la cuenta verificada y las reglas del emulador."
+        else "Firebase ha rechazado la operación. Comprueba que la cuenta esté verificada y que la autorización siga activa."
         this is FirebaseFirestoreException && code in listOf(FirebaseFirestoreException.Code.UNAVAILABLE, FirebaseFirestoreException.Code.DEADLINE_EXCEEDED) -> firestoreConnectionHelp()
-        this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.UNAUTHENTICATED -> "La sesión de pruebas ya no está autenticada. Vuelve a iniciar sesión con la cuenta del emulador."
-        else -> "No se pudo completar la operación en Firestore Emulator. Comprueba los puertos 8080 y 9099 e inténtalo de nuevo."
+        this is FirebaseFirestoreException && code == FirebaseFirestoreException.Code.UNAUTHENTICATED -> if (usingEmulators)
+            "La sesión de pruebas ya no está autenticada. Vuelve a iniciar sesión con la cuenta del emulador."
+        else "La sesión ya no está autenticada. Vuelve a iniciar sesión con la cuenta de la empresa."
+        else -> if (usingEmulators) "No se pudo completar la operación en Firestore Emulator. Comprueba los puertos 8080 y 9099 e inténtalo de nuevo."
+            else "No se pudo completar la operación en Firebase. Comprueba la conexión y los permisos de la cuenta."
     }
 
-    private fun firestoreConnectionHelp() = "Sin respuesta de Firestore Emulator en ${BuildConfig.AUTH_EMULATOR_HOST}:8080. Comprueba que Firestore esté iniciado y ejecuta ADB reverse para 8080 y 9099."
+    private fun firestoreConnectionHelp() = if (usingEmulators)
+        "Sin respuesta de Firestore Emulator en ${BuildConfig.AUTH_EMULATOR_HOST}:8080. Comprueba que Firestore esté iniciado y ejecuta ADB reverse para 8080 y 9099."
+    else "Firebase no responde. Comprueba la conexión a Internet e inténtalo de nuevo."
 
     private fun logFirestoreFailure(operation: String, error: FirebaseFirestoreException) {
-        Log.e(TAG, "$operation failed: code=${error.code.name}, endpoint=${BuildConfig.AUTH_EMULATOR_HOST}:8080")
+        Log.e(TAG, "$operation failed: code=${error.code.name}, endpoint=${if (usingEmulators) "${BuildConfig.AUTH_EMULATOR_HOST}:8080" else "firestore.googleapis.com"}")
     }
 
     private suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { continuation ->

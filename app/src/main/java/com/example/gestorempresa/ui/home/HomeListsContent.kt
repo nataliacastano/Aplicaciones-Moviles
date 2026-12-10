@@ -447,7 +447,8 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                     onOpenAttachment = { viewingAttachmentId = it.id }, onBack = { goBack() })
                             kind != null -> CatalogScreen(kind, state, workspace, { navigate("home") }, ::navigate,
                                 onSelect = { selection -> if (onOpenDetails != null) onOpenDetails(selection) else selectedDetail = selection },
-                                onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") })
+                                onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") },
+                                onQuickRegistration = { navigate("quick-registration") })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
                             destination in listOf("employee-new", "employee-edit", "project-new", "movement", "daily") ->
                                 formStateHolder.SaveableStateProvider(destination) {

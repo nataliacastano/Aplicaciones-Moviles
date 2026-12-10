@@ -500,6 +500,7 @@ describe('PoC protocolo B — invitación generada por Android', () => {
   });
 
   it('30 navegador activo solo lee nombres mínimos de proveedores', async () => {
+    await seedOwner();
     const inviteCode = await seedActiveSession();
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), `companyData/${ownerUid}/quickSupplierReferences/supplier-b1`), { name: 'Suministros A' });
@@ -525,6 +526,7 @@ describe('PoC protocolo B — invitación generada por Android', () => {
       kind: 'material',
       data: { proveedorId: 'secret', nombreMaterial: 'Pintura', unidadMedida: 'litro', precioUnitario: 8.5 },
     }));
+    await assertSucceeds(deleteDoc(doc(owner(), `companyData/${ownerUid}/quickSupplierReferences/supplier-b1`)));
   });
 
   it('30b referencias exigen invitación autorizada y el bloqueo vigente', async () => {
@@ -593,6 +595,23 @@ describe('PoC protocolo B — invitación generada por Android', () => {
     });
     await assertFails(getDocs(collection(anon(), `companyData/${ownerUid}/quickTradeReferences`)));
     await assertFails(getDocs(collection(anon(), `companyData/${ownerUid}/quickUnitReferences`)));
+  });
+
+  it('30d recupera una invitación autorizada vencida solo con sesión activa del mismo navegador', async () => {
+    const activeCode = await seedActiveSession();
+    await assertSucceeds(getDoc(doc(anon(), `quickInvitations/${activeCode}`)));
+    await assertFails(getDoc(doc(anon('other-browser'), `quickInvitations/${activeCode}`)));
+
+    const expiredCode = await seedActiveSession({
+      uid: 'expired-company', expiresAt: Timestamp.fromMillis(Date.now() - 1000),
+    });
+    await assertFails(getDoc(doc(anon(), `quickInvitations/${expiredCode}`)));
+
+    const closedCode = await seedActiveSession({ uid: 'closed-company', clientClosed: true });
+    await assertFails(getDoc(doc(anon(), `quickInvitations/${closedCode}`)));
+
+    const revokedCode = await seedActiveSession({ uid: 'revoked-company', active: false });
+    await assertFails(getDoc(doc(anon(), `quickInvitations/${revokedCode}`)));
   });
 
   it('31 dueño no verificado no puede generar invitaciones', async () => {
@@ -671,6 +690,31 @@ describe('PoC protocolo B — invitación generada por Android', () => {
     const inviteCode = await seedActiveSession();
     await assertSucceeds(submit(inviteCode, 'same-id'));
     await assertFails(submit(inviteCode, 'same-id'));
+  });
+
+  it('37b el navegador consulta un ID de reintento solo durante su sesión y nunca lee altas ajenas', async () => {
+    const inviteCode = await seedActiveSession();
+    const db = anon();
+    const missing = doc(db, `companyData/${ownerUid}/quickInbox/not-created-yet`);
+    await assertSucceeds(getDoc(missing));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `companyData/${ownerUid}/quickInbox/another-browser`), {
+        companyUid: ownerUid, sessionId: inviteCode, browserUid: 'different-browser',
+        submissionId: 'another-browser', kind: 'supplier', data: { nombreEmpresa: 'Privado' },
+        submittedAt: new Date(), status: 'PENDING',
+      });
+    });
+    await assertFails(getDoc(doc(db, `companyData/${ownerUid}/quickInbox/another-browser`)));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), `companyData/${ownerUid}/quickSessions/${inviteCode}`), { recordCount: 200 });
+    });
+    await assertFails(getDoc(missing));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await updateDoc(doc(ctx.firestore(), `companyData/${ownerUid}/quickSessions/${inviteCode}`), {
+        active: false, revokedAt: new Date(), recordCount: 0,
+      });
+    });
+    await assertFails(getDoc(missing));
   });
 
   it('38 el dueño no puede consultar o modificar invitaciones de otra empresa', async () => {

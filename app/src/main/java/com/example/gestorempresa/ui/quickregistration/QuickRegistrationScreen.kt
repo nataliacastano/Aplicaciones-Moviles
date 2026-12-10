@@ -1,6 +1,7 @@
 package com.example.gestorempresa.ui.quickregistration
 
 import android.content.Intent
+import com.example.gestorempresa.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -92,7 +93,9 @@ fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, comp
             Text(message, color = if (state.phase == QuickRegistrationPhase.ERROR || state.phase == QuickRegistrationPhase.OFFLINE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (!viewModel.enabled) {
-            Text("La vinculación está desactivada en esta compilación. Para probarla, inicia Auth y Firestore Emulator Suite y ejecuta la variante debug con el host configurado.",
+            Text(if (BuildConfig.DEBUG)
+                "La vinculación está desactivada en esta compilación. Para probarla, inicia Auth y Firestore Emulator Suite y ejecuta la variante debug con el host configurado."
+            else "La vinculación no está habilitada en esta compilación. Genera la variante Release con la URL HTTPS de Hosting y la opción de Registro rápido activada.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (companyUid == null) {
             Text("Esta empresa no tiene una cuenta sincronizada coincidente. No se mostrarán ni se importarán registros de otra empresa.",

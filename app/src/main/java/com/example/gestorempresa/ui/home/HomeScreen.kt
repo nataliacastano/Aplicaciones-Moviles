@@ -63,7 +63,7 @@ fun HomeScreen(
             )
         }
 
-        if (BuildConfig.DEBUG) item {
+        if (BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED) item {
             OutlinedButton(onClick = onQuickRegistrationClick, modifier = Modifier.fillMaxWidth()) {
                 ComputerOutlineIcon(tint = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.width(8.dp))
