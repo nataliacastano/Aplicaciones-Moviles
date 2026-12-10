@@ -78,8 +78,14 @@ class ProfileViewModel @Inject constructor(
             _ui.update { it.copy(errores = errors, intentoValidacion = it.intentoValidacion + 1) }
             return
         }
+        val limpio = PerfilValidator.normalizar(state.formulario)
+        if (limpio == PerfilValidator.normalizar(perfil.toDatosPerfil())) {
+            // No-op is a successful close; avoid a redundant Room/Firestore write.
+            _ui.update { it.copy(editando = false, formulario = DatosPerfil(), errores = emptyMap(), mensaje = "No hay cambios que guardar.") }
+            return
+        }
         ejecutar("Perfil actualizado.", perfil.usuarioId) {
-            profileRepository.guardarPerfil(perfil.usuarioId, perfil.empresa.id, PerfilValidator.normalizar(state.formulario))
+            profileRepository.guardarPerfil(perfil.usuarioId, perfil.empresa.id, limpio)
             if (usuarioActual == perfil.usuarioId) _ui.update { it.copy(editando = false, formulario = DatosPerfil(), errores = emptyMap()) }
         }
     }

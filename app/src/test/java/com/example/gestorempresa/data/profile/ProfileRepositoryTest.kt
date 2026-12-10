@@ -1,11 +1,14 @@
 package com.example.gestorempresa.data.profile
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.gestorempresa.data.local.AppDatabase
 import com.example.gestorempresa.data.local.MIGRATION_4_5
+import com.example.gestorempresa.data.local.MIGRATION_5_6
+import com.example.gestorempresa.data.local.MIGRATION_6_7
 import com.example.gestorempresa.data.local.entities.EmpresaEntity
 import com.example.gestorempresa.data.local.entities.UsuarioEntity
 import com.example.gestorempresa.data.settings.RoomSettingsRepository
@@ -13,6 +16,7 @@ import com.example.gestorempresa.domain.profile.DatosPerfil
 import com.example.gestorempresa.domain.settings.AjustesApp
 import com.example.gestorempresa.domain.settings.TemaApp
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -24,9 +28,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 class ProfileRepositoryTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
@@ -68,11 +74,17 @@ class ProfileRepositoryTest {
         val (usuarioId, _) = registrarAdmin()
         // Simula la imagen que devolvería la galería del móvil.
         val imagen = Uri.parse("content://galeria/foto.jpg")
-        shadowOf(context.contentResolver).registerInputStream(imagen, ByteArrayInputStream(byteArrayOf(1, 2, 3)))
+        val source = ByteArrayOutputStream().also { output ->
+            Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, output)
+        }.toByteArray()
+        shadowOf(context.contentResolver).registerInputStream(imagen, ByteArrayInputStream(source))
 
         perfiles.cambiarFoto(usuarioId, imagen.toString())
         val ruta = perfiles.observarPerfil(usuarioId).first()!!.fotoRuta!!
-        assertArrayEquals(byteArrayOf(1, 2, 3), File(ruta).readBytes())
+        val saved = android.graphics.BitmapFactory.decodeFile(ruta)
+        assertNotNull("La foto del perfil debe quedar como imagen decodificable", saved)
+        assertEquals(3, saved.width)
+        assertEquals(2, saved.height)
 
         perfiles.eliminarFoto(usuarioId)
         assertNull(perfiles.observarPerfil(usuarioId).first()!!.fotoRuta)
@@ -86,9 +98,10 @@ class ProfileRepositoryTest {
         assertEquals(nuevos, ajustes.observarAjustes(usuarioId).first())
     }
 
-    @Test fun migracionCuatroACincoConservaUsuarios() = runBlocking {
+    @Test fun migracionCuatroHastaEsquemaActualConservaUsuarios() = runBlocking {
         // Crea una base de datos con el esquema de la versión 4 (antes de Perfil y Ajustes).
         val nombre = "migracion_perfil_test.db"
+        context.getDatabasePath(nombre).parentFile?.mkdirs()
         context.deleteDatabase(nombre)
         val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.AppDatabase/4.json")!!
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
@@ -110,7 +123,8 @@ class ProfileRepositoryTest {
         }
 
         // Room comprueba al abrir que las tablas creadas por la migración coinciden con las entidades.
-        val migrada = Room.databaseBuilder(context, AppDatabase::class.java, nombre).addMigrations(MIGRATION_4_5).allowMainThreadQueries().build()
+        val migrada = Room.databaseBuilder(context, AppDatabase::class.java, nombre)
+            .addMigrations(MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).allowMainThreadQueries().build()
         try {
             val perfil = RoomProfileRepository(migrada, FotoPerfilStorage(context), CuentasEnMemoria()).observarPerfil(5).first()!!
             assertEquals("Ana García", perfil.nombreCompleto)

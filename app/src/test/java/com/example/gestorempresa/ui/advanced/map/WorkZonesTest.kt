@@ -14,14 +14,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 class WorkZonesTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test fun storesSeveralZonesWithLocationAndRemovesThem() = runBlocking {
-        val dao = HomeDatabase.forCompany(context, 900030).homeDao()
+        val dao = HomeDatabase.forCompany(context, 910030).homeDao()
         val id = dao.addEmployee(EmpleadoEntity(nombre = "Ana", apellidos = "Ruiz", dni = "", telefono = "", email = "", oficio = "Limpieza",
             tipoEmpleado = "COMPLETO", salarioBase = 0.0, lugarResidencia = "Murcia", direccionPersonal = "C/ Mayor 1"))
         dao.saveWorkZone(HomeWorkerMeta("EMPLEADO", id, "Murcia centro"), HomeZoneLocation("EMPLEADO", id, "Murcia centro", "Gran Vía, Murcia", 37.99, -1.13))

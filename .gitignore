@@ -15,6 +15,10 @@
 /app/src/test/java/com/example/gestorempresa/ui/home/SpanishDniValidationTest.kt
 firebase-debug.log
 firestore-debug.log
+.quick-center-pids.json
+.firebase-cli-config/
+.quick-center-startup-error.html
+firebase-center.log
 .kotlin/
 .local/debug-tls/
 /local.properties

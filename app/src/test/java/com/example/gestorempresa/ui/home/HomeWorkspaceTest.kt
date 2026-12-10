@@ -37,7 +37,10 @@ class HomeWorkspaceTest {
         assertEquals("Ana", summary.nombreAdministrador)
         assertEquals(1, summary.trabajadoresEnCampo)
         assertEquals(1, summary.obrasActivas)
-        assertEquals(100.0, summary.balance, 0.001)
+        // El resumen también incluye los 50 € de coste laboral de las horas registradas.
+        assertEquals(123.45, summary.ingresos, 0.001)
+        assertEquals(73.45, summary.gastos, 0.001) // 50 € de personal + 23,45 € de gasto registrado
+        assertEquals(50.0, summary.balance, 0.001)
         assertEquals(1, summary.listaAlertas.size)
     }
 }

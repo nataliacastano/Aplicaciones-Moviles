@@ -3,6 +3,8 @@ package com.example.gestorempresa.ui.home.components
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,12 +31,24 @@ fun AlertsSection(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(
-                text = "AVISOS PRIORITARIOS",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                IconButton(onClick = onOpenAll) {
+                    Icon(Icons.Outlined.Notifications,
+                        contentDescription = "Abrir todos los avisos (${alertas.size})",
+                        tint = if (vencidas > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                }
+                Text(
+                    text = "AVISOS PRIORITARIOS",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (alertas.isNotEmpty()) Badge(containerColor = if (vencidas > 0)
+                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) {
+                    Text(alertas.size.toString())
+                }
+            }
 
             TextButton(onClick = onOpenAll) {
                 Text("Ver todos · ${alertas.size}", style = MaterialTheme.typography.labelMedium,

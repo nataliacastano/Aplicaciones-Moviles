@@ -1,0 +1,312 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function anonymous() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+    function verifiedOwner(uid) {
+      return signedIn()
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && exists(/databases/$(database)/documents/authProfiles/$(uid));
+    }
+    function invitePath(code) {
+      return /databases/$(database)/documents/quickInvitations/$(code);
+    }
+    function lockPath(uid) {
+      return /databases/$(database)/documents/companyData/$(uid)/quickInvitationLocks/active;
+    }
+    function sessionPath(uid, code) {
+      return /databases/$(database)/documents/companyData/$(uid)/quickSessions/$(code);
+    }
+    function validCode(code) {
+      return code is string && code.matches('^[A-Z2-7]{26}$');
+    }
+    function validOptionalEmail(data) {
+      return !('email' in data) || (data.email is string
+        && (data.email == '' || data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')));
+    }
+    function validOptionalPhone(data) {
+      return !('telefono' in data) || (data.telefono is string
+        && (data.telefono.matches('^\\+[1-9][0-9]{6,14}$') || data.telefono.matches('^[0-9() .-]{6,64}$'))
+        && (!('telefonoRegion' in data) || (data.telefonoRegion is string && data.telefonoRegion.matches('^[A-Z]{2}$'))));
+    }
+    function validEntryData(kind, data, uid) {
+      return (kind == 'employee'
+          && data.keys().hasAll(['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'salarioBase', 'lugarResidencia', 'direccionPersonal'])
+          && data.keys().hasOnly(['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'telefonoRegion', 'email', 'salarioBase', 'numeroSeguridadSocial', 'lugarResidencia', 'direccionPersonal'])
+          && data.nombre is string && data.apellidos is string && data.dni is string && data.oficio is string
+          && data.jornada in ['COMPLETO', 'PARCIAL'] && data.telefono is string
+          && (data.telefono.matches('^\\+[1-9][0-9]{6,14}$') || data.telefono.matches('^[0-9() .-]{6,64}$'))
+          && (!('telefonoRegion' in data) || (data.telefonoRegion is string && data.telefonoRegion.matches('^[A-Z]{2}$')))
+          && validOptionalEmail(data)
+          && data.salarioBase is number && data.salarioBase >= 0
+          && (!('numeroSeguridadSocial' in data) || (data.numeroSeguridadSocial is string
+            && (data.numeroSeguridadSocial == '' || data.numeroSeguridadSocial.matches('^[0-9]{12}$'))))
+          && data.lugarResidencia is string && data.direccionPersonal is string)
+        || (kind == 'subcontractor'
+          && data.keys().hasAll(['nombreComercial', 'oficio'])
+          && data.keys().hasOnly(['nombreComercial', 'oficio', 'personaContacto', 'cifDni', 'telefono', 'telefonoRegion', 'email', 'tarifaHoraPorDefecto'])
+          && validOptionalPhone(data) && validOptionalEmail(data)
+          && data.nombreComercial is string && data.oficio is string)
+        || (kind == 'supplier'
+          && data.keys().hasAll(['nombreEmpresa'])
+          && data.keys().hasOnly(['nombreEmpresa', 'cif', 'telefono', 'telefonoRegion', 'email', 'personaContacto'])
+          && validOptionalPhone(data) && validOptionalEmail(data)
+          && data.nombreEmpresa is string)
+        || (kind == 'material'
+          && data.keys().hasAll(['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'])
+          && data.keys().hasOnly(['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'])
+          && data.proveedorId is string && data.nombreMaterial is string && data.unidadMedida is string
+          && data.precioUnitario is number && data.precioUnitario >= 0
+          && exists(/databases/$(database)/documents/companyData/$(uid)/quickSupplierReferences/$(data.proveedorId)))
+        || ((kind == 'service' || kind == 'project')
+          && data.keys().hasAll(['nombre', 'ubicacion', 'fechaInicio'])
+          && data.keys().hasOnly(['nombre', 'ubicacion', 'fechaInicio', 'cliente', 'fechaFin'])
+          && data.nombre is string && data.ubicacion is string && data.fechaInicio is string);
+    }
+
+    match /authProfiles/{uid} {
+      allow get: if verifiedOwner(uid);
+      allow list, create, update, delete: if false;
+    }
+
+    // Global lookup by opaque random code avoids putting a company UID in the URL.
+    // The document itself reveals only an opaque owner UID and the pending invite state.
+    match /quickInvitations/{code} {
+      function validInvite() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['companyUid', 'ownerUid', 'durationMinutes', 'createdAt', 'expiresAt', 'status', 'browserUid', 'claimedAt', 'confirmedBy', 'authorizedAt'])
+          && d.keys().hasOnly(['companyUid', 'ownerUid', 'durationMinutes', 'createdAt', 'expiresAt', 'status', 'browserUid', 'claimedAt', 'confirmedBy', 'authorizedAt'])
+          && validCode(code)
+          && d.companyUid == d.ownerUid
+          && d.durationMinutes in [30, 60, 120]
+          && d.createdAt == request.time
+          && d.expiresAt is timestamp
+          && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(5, 'm')
+          && d.status == 'READY'
+          && d.browserUid == ''
+          && d.claimedAt == null
+          && d.confirmedBy == ''
+          && d.authorizedAt == null
+          && getAfter(lockPath(d.companyUid)).data.invitationId == code;
+      }
+      function anonymousMayRead() {
+        return anonymous() && resource.data.expiresAt > request.time
+          && ((resource.data.status == 'READY')
+            || (resource.data.browserUid == request.auth.uid
+              && resource.data.status in ['CLAIMED', 'AUTHORIZED', 'REJECTED', 'REVOKED']));
+      }
+      allow get: if verifiedOwner(resource.data.ownerUid) || anonymousMayRead();
+      allow list, delete: if false;
+      allow create: if verifiedOwner(request.resource.data.ownerUid)
+        && validInvite();
+      allow update: if (
+          anonymous()
+          && resource.data.status == 'READY'
+          && resource.data.expiresAt > request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'browserUid', 'claimedAt'])
+          && request.resource.data.status == 'CLAIMED'
+          && request.resource.data.browserUid == request.auth.uid
+          && request.resource.data.claimedAt == request.time
+        ) || (
+          verifiedOwner(resource.data.ownerUid)
+          && resource.data.status == 'CLAIMED'
+          && resource.data.expiresAt > request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'confirmedBy', 'authorizedAt'])
+          && request.resource.data.status == 'AUTHORIZED'
+          && request.resource.data.confirmedBy == request.auth.uid
+          && request.resource.data.authorizedAt == request.time
+          && getAfter(sessionPath(resource.data.companyUid, code)).data.browserUid == resource.data.browserUid
+          && getAfter(sessionPath(resource.data.companyUid, code)).data.active == true
+        ) || (
+          verifiedOwner(resource.data.ownerUid)
+          && resource.data.status in ['READY', 'CLAIMED', 'AUTHORIZED']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+          && request.resource.data.status in ['REJECTED', 'REVOKED']
+          && (resource.data.status != 'AUTHORIZED'
+            || getAfter(sessionPath(resource.data.companyUid, code)).data.active == false)
+        );
+    }
+
+    match /companyData/{companyUid}/quickInvitationLocks/active {
+      function lockValid() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['invitationId', 'expiresAt'])
+          && d.keys().hasOnly(['invitationId', 'expiresAt'])
+          && d.invitationId is string && d.expiresAt is timestamp
+          && getAfter(invitePath(d.invitationId)).data.companyUid == companyUid
+          && getAfter(invitePath(d.invitationId)).data.expiresAt == d.expiresAt;
+      }
+      function previousInviteClosed() {
+        let invite = get(invitePath(resource.data.invitationId)).data;
+        let session = sessionPath(companyUid, resource.data.invitationId);
+        return invite.status in ['REJECTED', 'REVOKED']
+          || (invite.status != 'AUTHORIZED' && invite.expiresAt <= request.time)
+          || (invite.status == 'AUTHORIZED'
+            && (!exists(session)
+              || get(session).data.active == false
+              || get(session).data.clientClosed == true
+              || get(session).data.expiresAt <= request.time));
+      }
+      allow get: if verifiedOwner(companyUid);
+      allow create: if verifiedOwner(companyUid) && lockValid();
+      allow update: if verifiedOwner(companyUid) && previousInviteClosed() && lockValid();
+      allow list, delete: if false;
+    }
+
+    match /companyData/{companyUid}/quickSessions/{code} {
+      function currentSession() {
+        return resource.data.active == true
+          && resource.data.clientClosed == false
+          && resource.data.expiresAt > request.time
+          && get(lockPath(companyUid)).data.invitationId == code;
+      }
+      function validSession() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['companyUid', 'ownerUid', 'browserUid', 'invitationId', 'durationMinutes', 'startedAt', 'expiresAt', 'active', 'clientClosed', 'recordCount', 'lastSubmissionId'])
+          && d.keys().hasOnly(['companyUid', 'ownerUid', 'browserUid', 'invitationId', 'durationMinutes', 'startedAt', 'expiresAt', 'active', 'clientClosed', 'recordCount', 'lastSubmissionId', 'revokedAt'])
+          && d.companyUid == companyUid && d.ownerUid == companyUid
+          && d.browserUid is string && d.invitationId == code
+          && d.durationMinutes in [30, 60, 120]
+          && d.startedAt == request.time
+          && d.expiresAt is timestamp && d.expiresAt > request.time
+          && ((d.durationMinutes == 30 && d.expiresAt <= request.time + duration.value(30, 'm'))
+            || (d.durationMinutes == 60 && d.expiresAt <= request.time + duration.value(1, 'h'))
+            || (d.durationMinutes == 120 && d.expiresAt <= request.time + duration.value(2, 'h')))
+          && d.active is bool && d.clientClosed is bool
+          && d.recordCount is int && d.lastSubmissionId is string;
+      }
+      allow get: if verifiedOwner(companyUid)
+        || (anonymous() && resource.data.browserUid == request.auth.uid);
+      allow list, delete: if false;
+      allow create: if verifiedOwner(companyUid)
+        && validSession()
+        && request.resource.data.active == true
+        && request.resource.data.clientClosed == false
+        && request.resource.data.recordCount == 0
+        && request.resource.data.lastSubmissionId == ''
+        && getAfter(invitePath(code)).data.status == 'AUTHORIZED'
+        && getAfter(invitePath(code)).data.browserUid == request.resource.data.browserUid
+        && getAfter(invitePath(code)).data.durationMinutes == request.resource.data.durationMinutes
+        && getAfter(lockPath(companyUid)).data.invitationId == code;
+      allow update: if (
+          verifiedOwner(companyUid)
+          && resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'revokedAt'])
+          && request.resource.data.active == false
+          && request.resource.data.revokedAt == request.time
+        ) || (
+          anonymous()
+          && currentSession()
+          && resource.data.browserUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['clientClosed'])
+          && request.resource.data.clientClosed == true
+        ) || (
+          anonymous()
+          && currentSession()
+          && resource.data.browserUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recordCount', 'lastSubmissionId'])
+          && request.resource.data.recordCount == resource.data.recordCount + 1
+          && request.resource.data.recordCount <= 200
+          && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickInbox/$(request.resource.data.lastSubmissionId)).data.sessionId == code
+          && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickInbox/$(request.resource.data.lastSubmissionId)).data.submittedAt == request.time
+        );
+    }
+
+    match /companyData/{companyUid}/quickInbox/{submissionId} {
+      function validInbox() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['companyUid', 'sessionId', 'browserUid', 'submissionId', 'kind', 'data', 'submittedAt', 'status'])
+          && d.keys().hasOnly(['companyUid', 'sessionId', 'browserUid', 'submissionId', 'kind', 'data', 'submittedAt', 'status'])
+          && d.companyUid == companyUid && d.sessionId is string
+          && d.browserUid == request.auth.uid && d.submissionId == submissionId
+          && d.kind in ['employee', 'subcontractor', 'supplier', 'material', 'service', 'project']
+          && d.data is map && d.submittedAt == request.time && d.status == 'PENDING'
+          && validEntryData(d.kind, d.data, companyUid);
+      }
+      allow get: if verifiedOwner(companyUid)
+        || (anonymous() && resource.data.browserUid == request.auth.uid);
+      allow list: if verifiedOwner(companyUid);
+      allow create: if anonymous()
+        && validInbox()
+        && get(sessionPath(companyUid, request.resource.data.sessionId)).data.browserUid == request.auth.uid
+        && get(sessionPath(companyUid, request.resource.data.sessionId)).data.active == true
+        && get(sessionPath(companyUid, request.resource.data.sessionId)).data.clientClosed == false
+        && get(sessionPath(companyUid, request.resource.data.sessionId)).data.expiresAt > request.time
+        && get(sessionPath(companyUid, request.resource.data.sessionId)).data.recordCount < 200
+        && getAfter(sessionPath(companyUid, request.resource.data.sessionId)).data.recordCount
+          == get(sessionPath(companyUid, request.resource.data.sessionId)).data.recordCount + 1
+        && getAfter(sessionPath(companyUid, request.resource.data.sessionId)).data.lastSubmissionId == submissionId;
+      allow update: if verifiedOwner(companyUid)
+        && resource.data.status == 'PENDING'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'processedAt'])
+        && request.resource.data.status in ['IMPORTED', 'REJECTED', 'INVALID']
+        && request.resource.data.processedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /companyData/{companyUid}/quickSupplierReferences/{supplierId} {
+      function activeBrowserSession() {
+        let lock = get(lockPath(companyUid)).data;
+        let session = get(sessionPath(companyUid, lock.invitationId)).data;
+        let invitation = get(invitePath(lock.invitationId)).data;
+        return anonymous()
+          && lock.invitationId is string
+          && session.companyUid == companyUid
+          && session.invitationId == lock.invitationId
+          && session.browserUid == request.auth.uid
+          && session.active == true && session.clientClosed == false
+          && session.expiresAt > request.time
+          && invitation.companyUid == companyUid
+          && invitation.status == 'AUTHORIZED'
+          && invitation.browserUid == request.auth.uid;
+      }
+      function validReference() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['name']) && d.keys().hasOnly(['name'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 120;
+      }
+      allow get, list: if verifiedOwner(companyUid) || activeBrowserSession();
+      allow create, update: if verifiedOwner(companyUid) && validReference();
+      allow delete: if false;
+    }
+
+    match /companyData/{companyUid}/{catalog}/{itemId} {
+      function activeBrowserSession() {
+        let lock = get(lockPath(companyUid)).data;
+        let session = get(sessionPath(companyUid, lock.invitationId)).data;
+        let invitation = get(invitePath(lock.invitationId)).data;
+        return catalog in ['quickTradeReferences', 'quickUnitReferences']
+          && anonymous() && lock.invitationId is string
+          && session.companyUid == companyUid && session.invitationId == lock.invitationId
+          && session.browserUid == request.auth.uid
+          && session.active == true && session.clientClosed == false
+          && session.expiresAt > request.time
+          && invitation.companyUid == companyUid && invitation.status == 'AUTHORIZED'
+          && invitation.browserUid == request.auth.uid;
+      }
+      function validReference() {
+        let d = request.resource.data;
+        return catalog in ['quickTradeReferences', 'quickUnitReferences']
+          && d.keys().hasAll(['name']) && d.keys().hasOnly(['name'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 120;
+      }
+      allow get, list: if catalog in ['quickTradeReferences', 'quickUnitReferences']
+        && (verifiedOwner(companyUid) || activeBrowserSession());
+      allow create, update: if verifiedOwner(companyUid) && validReference();
+      allow delete: if false;
+    }
+
+    // No browser access to the existing company synchronization store.
+    match /companyData/{companyUid}/records/{recordId} {
+      allow read, write: if verifiedOwner(companyUid);
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

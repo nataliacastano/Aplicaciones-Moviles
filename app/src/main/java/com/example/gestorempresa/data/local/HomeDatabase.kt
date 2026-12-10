@@ -61,9 +61,22 @@ interface HomeDao {
     @Query("DELETE FROM registros_horas WHERE id = :id") suspend fun removeSyncedHours(id: Long)
     @Insert suspend fun insertMovement(value: HomeMovement): Long
     suspend fun addMovement(value: HomeMovement): Long = insertMovement(value.withCloudId())
+    @Transaction suspend fun addMovementWithReceipts(value: HomeMovement, receipts: List<HomeAttachment>): Long {
+        val movementId = addMovement(value)
+        receipts.forEach { addAttachment(it.copy(ownerKind = "MOVIMIENTO", ownerId = movementId)) }
+        return movementId
+    }
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMovement(value: HomeMovement)
     @Update suspend fun updateMovement(value: HomeMovement)
+    @Transaction suspend fun updateMovementWithReceipts(value: HomeMovement, receipts: List<HomeAttachment>) {
+        updateMovement(value)
+        receipts.forEach { addAttachment(it.copy(ownerKind = "MOVIMIENTO", ownerId = value.id)) }
+    }
     @Query("DELETE FROM movimientos WHERE id = :id") suspend fun deleteMovement(id: Long)
+    @Transaction suspend fun deleteMovementAndReceipts(id: Long) {
+        deleteAttachmentsOf("MOVIMIENTO", id)
+        deleteMovement(id)
+    }
     @Query("DELETE FROM movimientos WHERE id = :id") suspend fun removeSyncedMovement(id: Long)
     @Query("SELECT * FROM subcontratados ORDER BY nombreComercial")
     fun subcontractors(): Flow<List<SubcontratadoEntity>>
@@ -133,8 +146,15 @@ interface HomeDao {
     @Query("SELECT * FROM subcontratados WHERE id = :id") fun subcontractor(id: Long): Flow<SubcontratadoEntity?>
     @Query("SELECT * FROM subcontratados WHERE id = :id") suspend fun subcontractorOnce(id: Long): SubcontratadoEntity?
     @Query("SELECT * FROM unidades_trabajo WHERE id = :id") fun project(id: Long): Flow<UnidadTrabajoEntity?>
+    @Query("SELECT * FROM unidades_trabajo WHERE id = :id") suspend fun projectOnce(id: Long): UnidadTrabajoEntity?
     @Query("SELECT * FROM proveedores WHERE id = :id") fun supplier(id: Long): Flow<ProveedorEntity?>
+    @Query("SELECT * FROM proveedores WHERE id = :id") suspend fun supplierOnce(id: Long): ProveedorEntity?
+    @Query("SELECT * FROM quick_registration_imports WHERE submissionId = :submissionId LIMIT 1")
+    suspend fun quickImport(submissionId: String): QuickRegistrationImportEntity?
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertQuickImport(value: QuickRegistrationImportEntity)
     @Query("SELECT * FROM materiales WHERE id = :id") fun material(id: Long): Flow<MaterialEntity?>
+    @Query("SELECT * FROM materiales WHERE id = :id") suspend fun materialOnce(id: Long): MaterialEntity?
     @Query("UPDATE empleados SET activo = :active WHERE id = :id")
     suspend fun setEmployeeActive(id: Long, active: Boolean)
     @Query("UPDATE subcontratados SET activo = :active WHERE id = :id")
@@ -289,7 +309,7 @@ private fun ConsumoMaterialEntity.withCloudId() = if (id > 0) this else copy(id 
     @Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
     RegistroHorasEntity::class, HomeMovement::class, SubcontratadoEntity::class, ProveedorEntity::class,
     MaterialEntity::class, HomeWorkerMeta::class, HomeAssignment::class, HomeObligation::class,
-    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class], version = 12, exportSchema = true,
+    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class], version = 13, exportSchema = true,
     // 3 → 4 solo crea las tablas de adjuntos y de consumo de materiales (funciones avanzadas).
     // 5 → 6 crea la tabla de ubicaciones de las zonas laborales.
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 5, to = 6)])
@@ -300,9 +320,16 @@ abstract class HomeDatabase : RoomDatabase() {
         @Synchronized fun forCompany(context: Context, companyId: Long): HomeDatabase {
             require(companyId > 0)
             return instances.getOrPut(companyId) {
+                val databaseName = "home_empresa_$companyId.db"
+                // Room/SQLite may receive a Context whose databases/ directory has not been
+                // created yet (notably on a fresh install and in Robolectric). Create only the
+                // parent directory; never remove or replace an existing company database.
+                context.applicationContext.getDatabasePath(databaseName).parentFile?.let { directory ->
+                    if (!directory.exists()) directory.mkdirs()
+                }
                 Room.databaseBuilder(context.applicationContext, HomeDatabase::class.java,
-                    "home_empresa_$companyId.db").addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
-                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12).build()
+                    databaseName).addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
+                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13).build()
             }
         }
     }
@@ -363,5 +390,11 @@ private val HOME_MIGRATION_10_11 = object : Migration(10, 11) {
 private val HOME_MIGRATION_11_12 = object : Migration(11, 12) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE home_attachments ADD COLUMN remotePath TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+private val HOME_MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS quick_registration_imports (submissionId TEXT NOT NULL PRIMARY KEY, category TEXT NOT NULL, localRecordId INTEGER NOT NULL, importedAtMillis INTEGER NOT NULL)")
     }
 }

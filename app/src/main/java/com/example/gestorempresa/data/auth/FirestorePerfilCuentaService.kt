@@ -1,6 +1,5 @@
 package com.example.gestorempresa.data.auth
 
-import com.example.gestorempresa.BuildConfig
 import com.example.gestorempresa.domain.auth.*
 import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.*
@@ -20,13 +19,7 @@ class FirestorePerfilCuentaService @Inject constructor(
 ) : PerfilCuentaService {
     private val db by lazy {
         val app = identidad.firebaseApp() ?: throw ErrorServicioAuth(ErrorAuth.SERVICIO_NO_CONFIGURADO)
-        FirebaseFirestore.getInstance(app).apply {
-            firestoreSettings = FirebaseFirestoreSettings.Builder()
-                .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build()).build()
-            if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()) {
-                useEmulator(BuildConfig.AUTH_EMULATOR_HOST, 8080)
-            }
-        }
+        FirebaseFirestoreProvider.get(app)
     }
 
     override suspend fun obtener(uid: String): PerfilCuentaRemoto? = llamar {

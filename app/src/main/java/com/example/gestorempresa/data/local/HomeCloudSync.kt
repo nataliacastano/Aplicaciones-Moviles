@@ -6,6 +6,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.room.withTransaction
 import com.example.gestorempresa.BuildConfig
+import com.example.gestorempresa.data.auth.FirebaseFirestoreProvider
 import com.example.gestorempresa.data.local.entities.*
 import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
@@ -14,7 +15,9 @@ import com.google.firebase.firestore.*
 import com.google.firebase.storage.FirebaseStorage
 import com.example.gestorempresa.data.media.AttachmentStorage
 import java.io.File
+import java.text.Normalizer
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -49,6 +52,23 @@ data class HomeSyncConflict(
     val payload: String
 )
 
+internal fun quickCatalogCanonicalName(value: String): String = Normalizer
+    .normalize(value.trim().replace(Regex("\\s+"), " "), Normalizer.Form.NFD)
+    .replace(Regex("\\p{Mn}+"), "")
+    .lowercase(Locale.ROOT)
+
+internal fun quickCatalogDocumentId(canonicalName: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(quickCatalogCanonicalName(canonicalName).toByteArray(Charsets.UTF_8))
+    val hex = "0123456789abcdef"
+    return buildString(digest.size * 2) {
+        digest.forEach { byte ->
+            val value = byte.toInt() and 0xff
+            append(hex[value ushr 4])
+            append(hex[value and 0x0f])
+        }
+    }
+}
+
 class HomeCloudSync(context: Context, private val localCompanyId: Long, private val companyUid: String) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences("company_sync_$companyUid", Context.MODE_PRIVATE)
@@ -59,7 +79,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         val firebaseApp = if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()) {
             FirebaseApp.getApps(appContext).firstOrNull { it.name == "gestor-empresa-pruebas" }
         } else FirebaseApp.getInstance()
-        FirebaseFirestore.getInstance(requireNotNull(firebaseApp) { "Firebase no está inicializado" })
+        FirebaseFirestoreProvider.get(requireNotNull(firebaseApp) { "Firebase no está inicializado" })
     }
     private val records by lazy {
         firestore.collection("companyData").document(companyUid).collection("records")
@@ -169,6 +189,53 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         }.awaitTask()
     }
 
+    /** Publishes only supplier ids and display names used by the quick-registration dropdown. */
+    private suspend fun syncQuickSupplierReferences(dao: HomeDao) {
+        val collection = firestore.collection("companyData").document(companyUid).collection("quickSupplierReferences")
+        val suppliers = dao.suppliers().first().filter { it.nombreEmpresa.isNotBlank() }.associateBy { it.id.toString() }
+        val existing = collection.get().awaitTask().documents.associateBy { it.id }
+        val changes = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+        suppliers.forEach { (id, supplier) ->
+            if (existing[id]?.getString("name") != supplier.nombreEmpresa) {
+                changes += collection.document(id) to mapOf("name" to supplier.nombreEmpresa.take(120))
+            }
+        }
+        changes.chunked(400).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { (reference, value) -> batch.set(reference, value) }
+            batch.commit().awaitTask()
+        }
+    }
+
+    /** Publishes only distinct, non-sensitive form values; never employee/material records. */
+    private suspend fun syncQuickCatalogReferences(dao: HomeDao) {
+        val trades = dao.employees().first().map { it.oficio } + dao.subcontractors().first().map { it.oficio }
+        val units = dao.materials().first().map { it.unidadMedida }
+        syncQuickNameReferences("quickTradeReferences", trades)
+        syncQuickNameReferences("quickUnitReferences", units)
+    }
+
+    private suspend fun syncQuickNameReferences(collectionName: String, rawNames: List<String>) {
+        val collection = firestore.collection("companyData").document(companyUid).collection(collectionName)
+        val values = rawNames.asSequence()
+            .map { it.trim().replace(Regex("\\s+"), " ") }
+            .filter(String::isNotBlank)
+            .groupBy(::quickCatalogCanonicalName)
+            .mapValues { (_, names) -> names.minByOrNull { it.lowercase(Locale.ROOT) }.orEmpty() }
+            .filterKeys(String::isNotBlank)
+            .mapKeys { (canonical, _) -> quickCatalogDocumentId(canonical) }
+        val existing = collection.get().awaitTask().documents.associateBy { it.id }
+        val changes = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+        values.forEach { (id, name) ->
+            if (existing[id]?.getString("name") != name) changes += collection.document(id) to mapOf("name" to name.take(120))
+        }
+        changes.chunked(400).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { (reference, value) -> batch.set(reference, value) }
+            batch.commit().awaitTask()
+        }
+    }
+
     private suspend fun synchronize(database: HomeDatabase, remote: Map<String, RemoteRecord>) = mutex.withLock {
         val dao = database.homeDao()
         val authenticatedUid = FirebaseAuth.getInstance(firestore.app).currentUser?.uid
@@ -265,6 +332,12 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                 remove.forEach { removeLocal(dao, it) }
             }
             obsoleteAttachmentFiles.forEach { path -> runCatching { attachmentStorage.delete(path) } }
+        }
+        // Publish minimal form references after Room has reconciled remote records. This prevents
+        // a newly installed, initially empty device from removing references before import.
+        if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()) {
+            syncQuickSupplierReferences(dao)
+            syncQuickCatalogReferences(dao)
         }
         writeBaselines(baselines)
     }

@@ -6,9 +6,20 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class HomeCloudSyncTest {
+    @Test fun quickCatalogNamesAreStableAndDeduplicatedWithoutAccentsOrCase() {
+        val first = quickCatalogCanonicalName("  Electricísta   ")
+        val duplicate = quickCatalogCanonicalName("electricista")
+
+        assertEquals("electricista", first)
+        assertEquals(first, duplicate)
+        assertEquals(quickCatalogDocumentId(first), quickCatalogDocumentId(duplicate))
+        assertNotEquals(quickCatalogDocumentId("electricista"), quickCatalogDocumentId("fontanero"))
+    }
+
     @Test fun employeePhotoPathIsNeverUploadedAsBusinessData() {
         val employee = EmpleadoEntity(
             id = 42,

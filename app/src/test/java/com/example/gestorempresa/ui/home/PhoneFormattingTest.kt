@@ -16,5 +16,11 @@ class PhoneFormattingTest {
     @Test fun rejectsTextAndExtensionsInsteadOfSilentlyChangingThePhone() {
         assertNull(InternationalPhones.toE164("611abc333", "ES"))
         assertNull(InternationalPhones.toE164("611222333 ext 2", "ES"))
+        assertNull(InternationalPhones.toE164("000000000", "ES"))
+    }
+
+    @Test fun keepsItalySignificantLeadingZeroAndMatchesWebExamples() {
+        assertEquals("+390669823318", InternationalPhones.toE164("06 6982 3318", "IT"))
+        assertEquals("+33612345678", InternationalPhones.toE164("06 12 34 56 78", "FR"))
     }
 }

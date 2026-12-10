@@ -1,6 +1,8 @@
 package com.example.gestorempresa.ui.home
 
 import androidx.compose.foundation.background
+import com.example.gestorempresa.BuildConfig
+import com.example.gestorempresa.ui.quickregistration.ComputerOutlineIcon
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,6 +35,7 @@ fun HomeScreen(
     onAltaEmpleado: () -> Unit = {},
     onMovimiento: () -> Unit = {},
     onParteDiario: () -> Unit = {},
+    onQuickRegistrationClick: () -> Unit = {},
     onAlertClick: (HomeAlert) -> Unit = {},
     stateOverride: HomeUiState? = null,
     onSectionClick: (String) -> Unit = {},
@@ -58,6 +61,14 @@ fun HomeScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
+        }
+
+        if (BuildConfig.DEBUG) item {
+            OutlinedButton(onClick = onQuickRegistrationClick, modifier = Modifier.fillMaxWidth()) {
+                ComputerOutlineIcon(tint = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.width(8.dp))
+                Text("Registro rápido desde ordenador")
+            }
         }
 
         if (!uiState.isLoading && uiState.error == null) {
@@ -101,9 +112,9 @@ fun HomeScreen(
                     )
 
                     KpiCard(
-                        titulo = "Personal hoy",
+                        titulo = "Empleados hoy",
                         valor = "${uiState.trabajadoresEnCampo} op.",
-                        descripcion = "Con parte registrado",
+                        descripcion = "Con parte registrado hoy",
                         modifier = Modifier.weight(1f),
                         onClick = onEmpleadosClick
                     )
@@ -125,10 +136,6 @@ fun HomeScreen(
                     onParteDiario = onParteDiario
                 )
             }
-
-            item { com.example.gestorempresa.ui.advanced.AdvancedShortcuts(onSectionClick) }
-
-            item { HomeSummarySections(uiState, onSectionClick) }
 
         }
     }
@@ -164,4 +171,3 @@ private fun HomeScreenPreview() {
         HomeScreen()
     }
 }
-
