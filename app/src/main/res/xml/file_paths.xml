@@ -4,4 +4,6 @@
     <files-path name="adjuntos" path="adjuntos/" />
     <!-- Fotos temporales mientras la cámara las hace. -->
     <cache-path name="camara" path="camara/" />
+    <!-- Excel y ZIP de movimientos preparados para compartir (se sustituyen en cada exportación). -->
+    <cache-path name="exportaciones" path="exportaciones/" />
 </paths>

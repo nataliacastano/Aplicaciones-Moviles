@@ -44,6 +44,7 @@ fun categoriesFor(ownerKind: String): List<String> = when (ownerKind) {
     "EMPLEADO", "SUBCONTRATADO" -> listOf("CONTRATO", "CERTIFICADO", "CURSO", "MEDICO", "LABORAL", "OTRO")
     "PROYECTO" -> listOf("PRESUPUESTO", "FACTURA", "CONTRATO", "CERTIFICADO", "INFORME", "OTRO")
     "PROVEEDOR" -> listOf("FACTURA", "PRESUPUESTO", "CONTRATO", "OTRO")
+    "MOVIMIENTO" -> listOf("FACTURA", "OTRO")
     else -> listOf("CERTIFICADO", "FACTURA", "OTRO")
 }
 
