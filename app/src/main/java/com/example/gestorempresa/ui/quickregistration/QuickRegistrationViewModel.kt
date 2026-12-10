@@ -1,5 +1,6 @@
 package com.example.gestorempresa.ui.quickregistration
 
+import com.example.gestorempresa.BuildConfig
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.gestorempresa.data.local.HomeDatabase
@@ -117,7 +118,8 @@ class QuickRegistrationViewModel @Inject constructor(
     fun retryObservation() {
         if (mutableState.value.busy) return
         stopObserving()
-        mutableState.value = mutableState.value.copy(busy = true, message = "Comprobando conexión con Firebase Emulator…")
+        mutableState.value = mutableState.value.copy(busy = true, message = if (usingEmulators())
+            "Comprobando conexión con Firebase Emulator…" else "Comprobando conexión con Firebase…")
         startObserving()
         viewModelScope.launch {
             try {
@@ -157,20 +159,30 @@ class QuickRegistrationViewModel @Inject constructor(
         }
     }
 
-    private fun operationTimeoutMessage() = "Firebase Emulator no respondió en 15 segundos. Comprueba que Auth y Firestore estén activos y que el teléfono tenga ADB reverse en 9099 y 8080; vuelve a intentarlo."
-    private fun connectionCheckTimeoutMessage() = "No se pudo validar la sesión y Firestore en 20 segundos. Comprueba Auth, Firestore y ADB reverse en 9099 y 8080; vuelve a intentarlo."
+    private fun usingEmulators() = BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()
+    private fun operationTimeoutMessage() = if (usingEmulators())
+        "Firebase Emulator no respondió en 15 segundos. Comprueba Auth, Firestore y ADB reverse en 9099 y 8080; vuelve a intentarlo."
+    else "Firebase no respondió en 15 segundos. Comprueba la conexión a Internet y vuelve a intentarlo."
+    private fun connectionCheckTimeoutMessage() = if (usingEmulators())
+        "No se pudo validar la sesión y Firestore en 20 segundos. Comprueba Auth, Firestore y ADB reverse en 9099 y 8080; vuelve a intentarlo."
+    else "No se pudo validar la sesión con Firebase en 20 segundos. Comprueba la conexión a Internet y vuelve a intentarlo."
 
     private fun userFacingError(error: Throwable): String = when (error) {
         is QuickRegistrationFailure -> error.message ?: "La sesión de pruebas no está disponible."
         is IllegalArgumentException -> error.message ?: "Revisa los datos introducidos."
-        is FirebaseNetworkException -> "No hay conexión con Firebase Emulator. Comprueba que los emuladores estén iniciados y que ADB reverse esté activo."
+        is FirebaseNetworkException -> if (usingEmulators()) "No hay conexión con Firebase Emulator. Comprueba que los emuladores estén iniciados y que ADB reverse esté activo."
+            else "No hay conexión con Firebase. Comprueba Internet e inténtalo de nuevo."
         is FirebaseFirestoreException -> when (error.code) {
-            FirebaseFirestoreException.Code.UNAUTHENTICATED -> "La sesión de prueba ya no es válida. Inicia sesión de nuevo con la cuenta del emulador."
-            FirebaseFirestoreException.Code.PERMISSION_DENIED -> "Firebase rechazó la operación. Comprueba la cuenta verificada y las reglas locales del emulador."
-            FirebaseFirestoreException.Code.UNAVAILABLE, FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> "Firestore Emulator no responde. Comprueba el emulador y ADB reverse en el puerto 8080."
+            FirebaseFirestoreException.Code.UNAUTHENTICATED -> if (usingEmulators()) "La sesión de prueba ya no es válida. Inicia sesión de nuevo con la cuenta del emulador."
+                else "La sesión ya no es válida. Vuelve a iniciar sesión con la cuenta de la empresa."
+            FirebaseFirestoreException.Code.PERMISSION_DENIED -> if (usingEmulators()) "Firebase rechazó la operación. Comprueba la cuenta verificada y las reglas del emulador."
+                else "Firebase rechazó la operación. Comprueba la cuenta verificada y el estado de autorización."
+            FirebaseFirestoreException.Code.UNAVAILABLE, FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> if (usingEmulators()) "Firestore Emulator no responde. Comprueba el emulador y ADB reverse en el puerto 8080."
+                else "Firebase no responde. Comprueba la conexión a Internet e inténtalo de nuevo."
             else -> "No se pudo completar la operación de Firestore. Vuelve a intentarlo."
         }
-        else -> "No se pudo completar la operación. Comprueba los emuladores y vuelve a intentarlo."
+        else -> if (usingEmulators()) "No se pudo completar la operación. Comprueba los emuladores y vuelve a intentarlo."
+            else "No se pudo completar la operación. Comprueba la conexión a Firebase e inténtalo de nuevo."
     }
 
     private companion object {

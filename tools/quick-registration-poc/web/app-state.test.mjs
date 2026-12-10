@@ -68,7 +68,7 @@ test('submission errors identify the failed stage and preserve the entered form'
 
 test('a successfully sent quick record clears fields and does not persist form contents as a draft', () => {
   const submit = functionSource('submitEntry', 'closeSession');
-  const success = submit.indexOf("showStatus('Registro enviado a la bandeja rápida local.'");
+  const success = submit.indexOf("showStatus('Registro enviado a la bandeja de revisión de Android.'");
   assert.notEqual(success, -1);
   assert.ok(submit.lastIndexOf('form.reset();', success) >= 0, 'reset happens only on confirmed success');
   const failure = submit.indexOf('} catch (error) {');
@@ -158,6 +158,26 @@ test('a fresh page resumes the saved invitation only after reusing the matching 
   assert.match(startup, /connectAndClaim\(savedSession\.browserUid\)/);
   assert.match(connect, /expectedBrowserUid && expectedBrowserUid !== state\.uid/);
   assert.match(connect, /state\.invitation\.browserUid !== state\.uid/);
+});
+
+test('hosted web connects directly to the configured Firebase project and never polls the local center', () => {
+  const connect = functionSource('connectAndClaim', 'renderReady');
+  const start = functionSource('renderStart', 'refreshServerStatus');
+  assert.match(connect, /if \(LOCAL_EMULATOR\)\s*\{\s*const status = await localStatus\(\);[\s\S]*?\}\s*if \(!state\.auth\)/);
+  assert.match(connect, /: await loadHostedFirebaseConfig\(\)/);
+  assert.match(connect, /if \(LOCAL_EMULATOR\)\s*\{\s*connectAuthEmulator[\s\S]*?connectFirestoreEmulator[\s\S]*?\}/);
+  assert.match(start, /prepareHostedStart\(document\.querySelector\('#code-form'\)\)/);
+  assert.match(source, /function refreshServerStatus\(\)\s*\{\s*if \(!LOCAL_EMULATOR\) return;/);
+  assert.match(source, /validateHostedFirebaseConfig\(module\.default \?\? module\.firebaseConfig\)/);
+});
+
+test('hosted connection errors do not claim that localhost or the emulators failed', () => {
+  const invitation = functionSource('watchInvitation', 'renderWaiting');
+  const session = functionSource('watchSession', 'normalizedReferenceNames');
+  const submit = functionSource('submitEntry', 'closeSession');
+  assert.match(invitation, /LOCAL_EMULATOR \? 'Se perdió la conexión con Firebase Emulator\.[\s\S]*?'Se perdió la conexión con Firebase\./);
+  assert.match(session, /LOCAL_EMULATOR \? 'No se pudo actualizar la sesión de Firebase Emulator\.[\s\S]*?'No se pudo actualizar la sesión de Firebase\./);
+  assert.match(submit, /LOCAL_EMULATOR \? 'Firebase Emulator' : 'Firebase'/);
 });
 
 test('malformed or inaccessible browser storage disables recovery without throwing', () => {

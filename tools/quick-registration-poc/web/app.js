@@ -3,17 +3,22 @@ import { connectAuthEmulator, getAuth, signInAnonymously } from 'https://www.gst
 import { clearSessionRecovery, readSessionRecovery, saveSessionRecovery } from './session-recovery.js';
 import { normalizeQuickPhone, phoneCountryLabel, PHONE_COUNTRIES } from './phone-countries.js';
 import { validEmployeeName, validSpanishDni, validOptionalEmployeeEmail, normalizeOptionalSocialSecurity } from './employee-validation.js';
+import { isLocalEmulatorHost, validateHostedFirebaseConfig } from './firebase-runtime.js';
 import {
   collection, connectFirestoreEmulator, doc, getDoc, getDocFromServer, getDocs, getFirestore,
   onSnapshot, serverTimestamp, updateDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const root = document.querySelector('#app');
+const LOCAL_EMULATOR = isLocalEmulatorHost(location.hostname);
 const codePattern = /^[A-Z2-7]{26}$/;
 const state = { code: null, uid: null, invitation: null, session: null, db: null, auth: null,
+  firebaseConfig: null,
   invitationRef: null, sessionRef: null, stopInvitation: null, stopSession: null, submitBusy: false, statusTimer: null,
   pendingSubmissionId: null, pendingSubmissionKey: null, fieldsGeneration: 0, quickReferences: { trades: [], units: [] },
   stopQuickReferences: [] };
+const environmentLabel = document.querySelector('#environment-label');
+if (environmentLabel) environmentLabel.textContent = LOCAL_EMULATOR ? 'Emulador local' : 'HTTPS seguro';
 
 function submissionStorageKey() { return state.code ? `quick-registration-submit:${state.code}` : ''; }
 function readPendingSubmissionId() {
@@ -73,13 +78,16 @@ async function localStatus() {
 }
 
 function renderStart(message = 'Abre el enlace o pega aquí el código que te ha compartido la empresa.', preservedCode = state.code) {
+  const modeNotice = LOCAL_EMULATOR
+    ? 'Este centro utiliza Firebase Emulator local de demostración. No introduzcas datos reales.'
+    : 'La conexión se realiza mediante HTTPS con Firebase. Las altas quedan pendientes hasta que las revises en Android.';
   root.innerHTML = `<section class="card">
     <div class="eyebrow">Vinculación segura</div><h1>Registro rápido desde ordenador</h1>
     <p class="lead">Solicita acceso temporal para completar datos básicos. La empresa debe aprobar la vinculación desde Android.</p>
     <div id="status" class="status">${safe(message)}</div>
     <form id="code-form"><div class="field"><label for="invite-code">Código de invitación</label><input id="invite-code" name="code" autocomplete="one-time-code" maxlength="26" placeholder="26 caracteres" required></div>
       <div class="actions"><button type="submit" disabled>Continuar</button></div></form>
-    <p class="notice">Este centro usa únicamente Firebase Emulator local de demostración. No introduzcas datos reales.</p>
+    <p class="notice">${modeNotice}</p>
   </section>`;
   const fromUrl = location.hash.slice(1).trim().toUpperCase();
   const input = document.querySelector('#invite-code');
@@ -93,11 +101,38 @@ function renderStart(message = 'Abre el enlace o pega aquí el código que te ha
     await connectAndClaim();
   });
   stopStatusPolling();
-  refreshServerStatus();
-  state.statusTimer = setInterval(refreshServerStatus, 1500);
+  if (LOCAL_EMULATOR) {
+    refreshServerStatus();
+    state.statusTimer = setInterval(refreshServerStatus, 1500);
+  } else {
+    prepareHostedStart(document.querySelector('#code-form'));
+  }
+}
+
+async function loadHostedFirebaseConfig() {
+  if (state.firebaseConfig) return state.firebaseConfig;
+  const module = await import('./firebase-config.js');
+  state.firebaseConfig = validateHostedFirebaseConfig(module.default ?? module.firebaseConfig);
+  return state.firebaseConfig;
+}
+
+async function prepareHostedStart(form) {
+  if (!form) return;
+  try {
+    await loadHostedFirebaseConfig();
+    if (!form.isConnected) return;
+    const input = form.querySelector('#invite-code');
+    if (input) input.disabled = false;
+    form.querySelector('button[type="submit"]')?.removeAttribute('disabled');
+    showStatus('Sitio HTTPS listo. Introduce el código enviado por la empresa.', 'success');
+  } catch (error) {
+    if (!form.isConnected) return;
+    showStatus(error?.message || 'La configuración Firebase del sitio está incompleta.', 'error');
+  }
 }
 
 async function refreshServerStatus() {
+  if (!LOCAL_EMULATOR) return;
   const box = document.querySelector('#status');
   if (!document.querySelector('#code-form')) return;
   let status;
@@ -137,17 +172,24 @@ async function refreshServerStatus() {
 
 async function connectAndClaim(expectedBrowserUid = null) {
   try {
-    const status = await localStatus();
-    if (!status.auth || !status.firestore || status.project !== 'demo-registro-rapido') {
-      renderStart('El emulador local no está listo. Abre «Centro de registro local» y vuelve a intentarlo.');
-      return;
+    if (LOCAL_EMULATOR) {
+      const status = await localStatus();
+      if (!status.auth || !status.firestore || status.project !== 'demo-registro-rapido') {
+        renderStart('El emulador local no está listo. Abre «Centro de registro local» y vuelve a intentarlo.');
+        return;
+      }
     }
     if (!state.auth) {
-      const app = initializeApp({ apiKey: 'demo-api-key', projectId: 'demo-registro-rapido', appId: '1:1234567890:web:0123456789abcdef' }, 'quick-registration-local');
+      const options = LOCAL_EMULATOR
+        ? { apiKey: 'demo-api-key', projectId: 'demo-registro-rapido', appId: '1:1234567890:web:0123456789abcdef' }
+        : await loadHostedFirebaseConfig();
+      const app = initializeApp(options, LOCAL_EMULATOR ? 'quick-registration-local' : 'quick-registration-hosted');
       state.auth = getAuth(app);
       state.db = getFirestore(app);
-      connectAuthEmulator(state.auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-      connectFirestoreEmulator(state.db, '127.0.0.1', 8080);
+      if (LOCAL_EMULATOR) {
+        connectAuthEmulator(state.auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        connectFirestoreEmulator(state.db, '127.0.0.1', 8080);
+      }
     }
     await state.auth.authStateReady();
     const user = state.auth.currentUser ?? (await signInAnonymously(state.auth)).user;
@@ -177,7 +219,9 @@ async function connectAndClaim(expectedBrowserUid = null) {
     const message = error?.code === 'permission-denied'
       ? 'El acceso ha caducado, se utilizó en otro navegador o no está autorizado. Pide una invitación nueva.'
       : (error?.code ? `No se pudo abrir la invitación (${error.code}). El código se ha conservado; puedes volver a intentarlo.`
-        : (error?.message || 'No se pudo abrir la invitación. Comprueba que los emuladores locales estén activos.'));
+        : (error?.message || (LOCAL_EMULATOR
+          ? 'No se pudo abrir la invitación. Comprueba que los emuladores locales estén activos.'
+          : 'No se pudo abrir la invitación. Comprueba la conexión e inténtalo de nuevo.')));
     renderStart(message, state.code);
     showStatus(document.querySelector('#status')?.textContent || 'No se pudo abrir la invitación.', 'error');
   }
@@ -222,7 +266,8 @@ function watchInvitation() {
   }, (error) => {
     renderEnd('Invitación no disponible', error?.code === 'permission-denied'
       ? 'La invitación pudo caducar o ser revocada. Solicita otra desde Android.'
-      : 'Se perdió la conexión con el emulador local. Vuelve a abrir el centro e inténtalo de nuevo.');
+      : (LOCAL_EMULATOR ? 'Se perdió la conexión con Firebase Emulator. Comprueba el centro local e inténtalo de nuevo.'
+        : 'Se perdió la conexión con Firebase. Comprueba Internet e inténtalo de nuevo.'));
   });
 }
 
@@ -248,7 +293,8 @@ function watchSession() {
     renderActive();
   }, (error) => renderEnd('Sesión no disponible', error?.code === 'permission-denied'
     ? 'El acceso ya no está autorizado. Vuelve a solicitar una invitación desde Android.'
-    : 'No se pudo actualizar la sesión local. Comprueba que los emuladores sigan activos.'));
+    : (LOCAL_EMULATOR ? 'No se pudo actualizar la sesión de Firebase Emulator. Comprueba que los emuladores sigan activos.'
+      : 'No se pudo actualizar la sesión de Firebase. Comprueba Internet e inténtalo de nuevo.')));
 }
 
 const field = (name, label, type = 'text', required = false, extra = '') =>
@@ -319,7 +365,7 @@ function renderActive(message = '') {
   }
   root.innerHTML = `<section class="card"><div class="eyebrow">Ordenador vinculado</div><h1>Registro rápido</h1>
     <div class="counter"><strong id="time-left">Tiempo restante: —</strong><br><span id="session-count">${count} de 200 registros utilizados</span></div>
-    <div id="status" class="status ${message ? 'success' : ''}">${safe(message || 'Las altas se guardan en la bandeja de revisión local.')}</div>
+    <div id="status" class="status ${message ? 'success' : ''}">${safe(message || 'Las altas quedan pendientes de revisión en Android.')}</div>
     <h2>Nuevo registro</h2><form id="entry-form"><div class="fields">
       <div id="kind-classification-field" class="field full"><label for="kind"><span class="classification-kicker">Clasificación</span><span id="kind-label">Tipo de registro</span></label><select id="kind" name="kind"><option value="employee">Empleado</option><option value="subcontractor">Subcontratado</option><option value="supplier">Proveedor</option><option value="material">Material</option><option value="service">Servicio</option><option value="project">Proyecto</option></select></div>
       <div id="fields" class="fields field full"></div>
@@ -443,12 +489,12 @@ async function submitEntry(event) {
     await batch.commit();
     clearPendingSubmissionId();
     form.reset();
-    showStatus('Registro enviado a la bandeja rápida local.', 'success');
+    showStatus('Registro enviado a la bandeja de revisión de Android.', 'success');
   } catch (error) {
     showStatus(error?.code === 'permission-denied'
       ? `Firebase rechazó «${operation}» (permission-denied). No se creó el pendiente ni cambió el contador. La sesión, el límite o algún dato no cumple las reglas; revisa el estado en Android y los campos del formulario.`
       : error?.code === 'unavailable' || error?.code === 'deadline-exceeded'
-        ? `Firebase Emulator no respondió (${error.code}). El formulario se conserva; vuelve a enviar para reintentar sin duplicarlo.`
+        ? `${LOCAL_EMULATOR ? 'Firebase Emulator' : 'Firebase'} no respondió (${error.code}). El formulario se conserva; vuelve a enviar para reintentar sin duplicarlo.`
         : `No se pudo enviar${error?.code ? ` (${error.code})` : ''}. El formulario se conserva; revisa la conexión e inténtalo de nuevo.`, 'error');
   } finally { state.submitBusy = false; document.querySelector('#send-entry')?.removeAttribute('disabled'); }
 }

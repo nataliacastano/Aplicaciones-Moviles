@@ -5,6 +5,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.gestorempresa.data.local.HomeDatabase
 import com.example.gestorempresa.data.local.entities.ProveedorEntity
+import com.example.gestorempresa.data.local.entities.EmpleadoEntity
 import com.example.gestorempresa.domain.quickregistration.QuickRegistrationKind
 import com.example.gestorempresa.domain.quickregistration.QuickRegistrationSubmission
 import kotlinx.coroutines.flow.first
@@ -99,6 +100,23 @@ class QuickRegistrationRoomImporterTest {
             assertEquals("Cliente ficticio", projects.single { it.tipo == "PROYECTO" }.clienteNombre)
         }
         Unit
+    }
+
+    @Test fun importingReviewedEmployeePreservesEmployeesAlreadyInRoom() = runBlocking {
+        val dao = database.homeDao()
+        val existingId = dao.addEmployee(EmpleadoEntity(
+            nombre = "Registro", apellidos = "Local existente", dni = "11111111H", telefono = "",
+            email = "", oficio = "Administración", tipoEmpleado = "COMPLETO", salarioBase = 1200.0,
+            lugarResidencia = "Murcia", direccionPersonal = "Calle local 1"
+        ))
+        val item = submission("preserve-existing-room-data", QuickRegistrationKind.EMPLOYEE,
+            employeeFields("nombre" to "Nueva", "apellidos" to "Incorporada"))
+        val importedId = importer.import(database, "test-company", item, item.data.mapValues { it.value.toString() })
+
+        val employees = dao.employees().first()
+        assertEquals(2, employees.size)
+        assertEquals("Registro", employees.single { it.id == existingId }.nombre)
+        assertEquals("Nueva", employees.single { it.id == importedId }.nombre)
     }
 
     @Test fun employeeCanBeImportedWithoutEmailOrSocialSecurityAndKeepsForeignPrefix() = runBlocking {

@@ -25,7 +25,7 @@ import kotlinx.coroutines.withTimeout
 @Singleton
 class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private val context: Context) : EmailAuthService {
     private val auth: FirebaseAuth? by lazy {
-        val emulatorHost = if (BuildConfig.DEBUG) BuildConfig.AUTH_EMULATOR_HOST else ""
+        val emulatorHost = firebaseEmulatorHostForVariant(BuildConfig.DEBUG, BuildConfig.AUTH_EMULATOR_HOST).orEmpty()
         val app = if (emulatorHost.isNotBlank()) {
             val name = "gestor-empresa-pruebas"
             FirebaseApp.getApps(context).firstOrNull { it.name == name }
@@ -33,7 +33,14 @@ class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private v
                     .setProjectId("demo-registro-rapido")
                     .setApplicationId("1:1234567890:android:0123456789abcdef")
                     .setApiKey("AIzaSy" + "0".repeat(33)).build(), name)
-        } else FirebaseApp.initializeApp(context)
+        } else FirebaseApp.getApps(context).firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
+            ?: FirebaseApp.initializeApp(context, FirebaseOptions.Builder()
+                .setProjectId(BuildConfig.FIREBASE_PROJECT_ID)
+                .setApplicationId(BuildConfig.FIREBASE_APP_ID)
+                .setApiKey(BuildConfig.FIREBASE_API_KEY)
+                .setGcmSenderId(BuildConfig.FIREBASE_SENDER_ID)
+                .setStorageBucket(BuildConfig.FIREBASE_STORAGE_BUCKET)
+                .build())
         app?.let {
             FirebaseAuth.getInstance(it).apply {
                 setLanguageCode("es")

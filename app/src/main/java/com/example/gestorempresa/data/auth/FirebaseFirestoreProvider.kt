@@ -16,9 +16,8 @@ internal object FirebaseFirestoreProvider {
             firestoreSettings = FirebaseFirestoreSettings.Builder()
                 .setLocalCacheSettings(MemoryCacheSettings.newBuilder().build())
                 .build()
-            if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()) {
-                useEmulator(BuildConfig.AUTH_EMULATOR_HOST, 8080)
-            }
+            firebaseEmulatorHostForVariant(BuildConfig.DEBUG, BuildConfig.AUTH_EMULATOR_HOST)
+                ?.let { useEmulator(it, 8080) }
         }.also { instances[app.name] = it }
     }
 }

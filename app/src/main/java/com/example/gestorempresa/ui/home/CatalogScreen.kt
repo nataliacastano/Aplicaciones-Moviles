@@ -1,5 +1,6 @@
 package com.example.gestorempresa.ui.home
 
+import com.example.gestorempresa.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -20,7 +21,8 @@ import com.example.gestorempresa.ui.advanced.media.PersonPlaceholder
 
 @Composable
 fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel,
-    onBack: () -> Unit, onNavigate: (String) -> Unit, onSelect: (CatalogSelection) -> Unit, onEditEmployee: (Long) -> Unit) {
+    onBack: () -> Unit, onNavigate: (String) -> Unit, onSelect: (CatalogSelection) -> Unit,
+    onEditEmployee: (Long) -> Unit, onQuickRegistration: () -> Unit = {}) {
     val allFilters by vm.catalogFilters.collectAsStateWithLifecycle()
     val filter = allFilters[kind] ?: CatalogFilters()
     val rows = state.catalog(kind)
@@ -40,6 +42,13 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
         item { TextButton(onClick = onBack) { Text("Volver") } }
         item { Text(kind.title, style = MaterialTheme.typography.headlineMedium) }
         item { Button(onClick = { onNavigate(kind.newRoute) }) { Text("+ Añadir") } }
+        if (BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED) item {
+            OutlinedButton(onClick = onQuickRegistration, modifier = Modifier.fillMaxWidth().testTag("quick-registration-entry")) {
+                com.example.gestorempresa.ui.quickregistration.ComputerOutlineIcon(tint = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.width(8.dp))
+                Text("Registro rápido desde ordenador")
+            }
+        }
         if (worker) item { OutlinedButton(onClick = { onNavigate("assignment") }) { Text("Zonas laborales") } }
         item {
             Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

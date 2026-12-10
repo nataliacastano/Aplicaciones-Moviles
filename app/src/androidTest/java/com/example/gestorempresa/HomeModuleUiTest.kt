@@ -3,6 +3,9 @@ package com.example.gestorempresa
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
@@ -57,7 +60,7 @@ class HomeModuleUiTest {
         val vm = HomeWorkspaceViewModel(db.homeDao())
         compose.setContent {
             HomeModuleTheme {
-                CatalogScreen(CatalogKind.EMPLOYEES, HomeWorkspaceState(loading = false), vm, {}, {}, {})
+                CatalogScreen(CatalogKind.EMPLOYEES, HomeWorkspaceState(loading = false), vm, {}, {}, {}, onEditEmployee = {})
             }
         }
         compose.onNodeWithTag("catalog-list").performScrollToNode(hasText("Todavía no hay registros. Pulsa + Añadir para crear el primero."))
@@ -67,6 +70,29 @@ class HomeModuleUiTest {
         output.parentFile!!.mkdirs()
         output.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         db.close()
+    }
+
+    @Test fun quickRegistrationEntryIsAvailableFromEveryCatalogAndUsesTheSharedScreen() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val db = Room.inMemoryDatabaseBuilder(context, HomeDatabase::class.java).build()
+        val vm = HomeWorkspaceViewModel(db.homeDao())
+        val catalogKinds = listOf(CatalogKind.EMPLOYEES, CatalogKind.SUBCONTRACTORS,
+            CatalogKind.SUPPLIERS, CatalogKind.MATERIALS, CatalogKind.PROJECTS)
+        var selectedKind by mutableStateOf(catalogKinds.first())
+        val opened = AtomicBoolean(false)
+        try {
+            compose.setContent {
+                HomeModuleTheme {
+                    CatalogScreen(selectedKind, HomeWorkspaceState(loading = false), vm, {}, {}, {}, onEditEmployee = {},
+                        onQuickRegistration = { opened.set(true) })
+                }
+            }
+            catalogKinds.forEach { kind ->
+                compose.runOnIdle { selectedKind = kind; opened.set(false) }
+                compose.onNodeWithTag("quick-registration-entry").performScrollTo().assertIsDisplayed().performClick()
+                compose.runOnIdle { assertTrue("${kind.title} debe abrir Registro rápido", opened.get()) }
+            }
+        } finally { db.close() }
     }
 
     @Test fun catalogSearchPassesEntityTypeAndStableId() {
@@ -79,7 +105,7 @@ class HomeModuleUiTest {
             EmpleadoEntity(43, "Juan", "López", "", "", "", "Pintor", "PARCIAL", 0.0, "Madrid", "")),
             workerMeta = listOf(HomeWorkerMeta("EMPLEADO", 42, "Palencia")), assignments = listOf(HomeAssignment("EMPLEADO", 42, 1)))
         try {
-            compose.setContent { HomeModuleTheme { CatalogScreen(CatalogKind.EMPLOYEES, fixture, vm, {}, {}, { selection.set(it) }) } }
+            compose.setContent { HomeModuleTheme { CatalogScreen(CatalogKind.EMPLOYEES, fixture, vm, {}, {}, { selection.set(it) }, onEditEmployee = {}) } }
             compose.onNodeWithText("Buscar en empleados").performScrollTo().performTextInput("PEREZ angela")
             compose.onNodeWithTag("catalog-list").performScrollToNode(hasText("Ángela Pérez"))
             compose.onNodeWithText("Ángela Pérez").performClick()
@@ -97,7 +123,7 @@ class HomeModuleUiTest {
         val vm = HomeWorkspaceViewModel(db.homeDao())
         val saved = AtomicBoolean(false)
         try {
-            compose.setContent { HomeModuleTheme { ModuleRecordForm("supplier-new", HomeWorkspaceState(loading = false), vm) { saved.set(true) } } }
+            compose.setContent { HomeModuleTheme { ModuleRecordForm("supplier-new", HomeWorkspaceState(loading = false), vm, onBack = { saved.set(true) }) } }
             compose.onNodeWithText("Nombre comercial / empresa *").performScrollTo().performTextInput("Materiales Murcia")
             compose.onNodeWithText("Guardar").performScrollTo().performClick()
             compose.waitUntil(10000) { saved.get() }
@@ -111,7 +137,7 @@ class HomeModuleUiTest {
         val vm = HomeWorkspaceViewModel(db.homeDao())
         val saved = AtomicBoolean(false)
         try {
-            compose.setContent { HomeModuleTheme { HomeEntryForm("employee-new", vm, HomeWorkspaceState(loading = false)) { saved.set(true) } } }
+            compose.setContent { HomeModuleTheme { HomeEntryForm("employee-new", vm, HomeWorkspaceState(loading = false), onBack = { saved.set(true) }) } }
             compose.onNodeWithText("Guardar").performScrollTo().performClick()
             compose.onNodeWithText("Completa nombre, apellidos y oficio.").assertExists()
             compose.onNodeWithText("Nombre *").performScrollTo().performTextInput("Ana")
