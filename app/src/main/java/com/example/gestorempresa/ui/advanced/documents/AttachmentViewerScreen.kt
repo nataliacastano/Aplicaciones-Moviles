@@ -9,8 +9,11 @@ import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -40,36 +45,72 @@ import java.io.File
  */
 @Composable
 fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: AttachmentStorage, onBack: () -> Unit,
-    onDelete: (() -> Unit)? = null) {
+    photoFiles: List<HomeAttachment> = listOf(file), onDelete: ((HomeAttachment) -> Unit)? = null) {
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
+    val photos = remember(photoFiles, file.id) { photoFiles.ifEmpty { listOf(file) } }
+    val initialPhoto = photos.indexOfFirst { it.id == file.id }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = initialPhoto, pageCount = { photos.size })
+    val scope = rememberCoroutineScope()
+    val activeFile = if (file.type == "FOTO") photos.getOrNull(pagerState.currentPage) ?: file else file
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = onBack) { Text("Volver") }
-            Text(file.name, style = MaterialTheme.typography.titleLarge)
-            if (file.description.isNotBlank()) Text(file.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("$ownerName · ${categoryLabel(file.category)}${file.expiresAt?.let { " · Caduca: $it" }.orEmpty()}",
+            Text(activeFile.name, style = MaterialTheme.typography.titleLarge)
+            if (activeFile.description.isNotBlank()) Text(activeFile.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("$ownerName · ${categoryLabel(activeFile.category)}${activeFile.expiresAt?.let { " · Caduca: $it" }.orEmpty()}",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (activeFile.type == "FOTO" && photos.size > 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = pagerState.currentPage > 0, onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) } }) { Text("‹ Anterior") }
+                Text("${pagerState.currentPage + 1} de ${photos.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(enabled = pagerState.currentPage < photos.lastIndex, onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) } }) { Text("Siguiente ›") }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { openExternally(context, storage, file, share = false) }) { Text("Abrir con…") }
-                OutlinedButton(onClick = { openExternally(context, storage, file, share = true) }) { Text("Compartir") }
+                OutlinedButton(onClick = { openExternally(context, storage, activeFile, share = false) }) { Text("Abrir con…") }
+                OutlinedButton(onClick = { openExternally(context, storage, activeFile, share = true) }) { Text("Compartir") }
                 if (onDelete != null) TextButton(onClick = { confirmDelete = true }) { Text("Borrar") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                !File(file.path).isFile -> Text("El archivo ya no está disponible en este dispositivo.", Modifier.padding(16.dp))
-                file.mimeType == "application/pdf" -> PdfPages(file.path)
-                file.mimeType.startsWith("image/") -> LocalImage(file.path, file.name, Modifier.fillMaxSize(),
+                activeFile.type == "FOTO" -> HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
+                    ZoomablePhoto(photos[page])
+                }
+                !File(activeFile.path).isFile -> Text("El archivo ya no está disponible en este dispositivo.", Modifier.padding(16.dp))
+                activeFile.mimeType == "application/pdf" -> PdfPages(activeFile.path)
+                activeFile.mimeType.startsWith("image/") -> LocalImage(activeFile.path, activeFile.name, Modifier.fillMaxSize(),
                     contentScale = ContentScale.Fit, maxSide = 2048)
                 else -> Text("Vista previa no disponible. Usa «Abrir con…».", Modifier.padding(16.dp))
             }
         }
     }
     if (confirmDelete && onDelete != null) AlertDialog(onDismissRequest = { confirmDelete = false },
-        title = { Text("¿Borrar ${file.name}?") }, text = { Text("Se eliminará de este dispositivo. Esta acción no se puede deshacer.") },
-        confirmButton = { Button(onClick = { confirmDelete = false; onDelete() }) { Text("Borrar") } },
+        title = { Text("¿Borrar ${activeFile.name}?") }, text = { Text("Se eliminará de este dispositivo. Esta acción no se puede deshacer.") },
+        confirmButton = { Button(onClick = { confirmDelete = false; onDelete(activeFile) }) { Text("Borrar") } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } })
+}
+
+@Composable
+private fun ZoomablePhoto(file: HomeAttachment) {
+    var scale by remember(file.id) { mutableFloatStateOf(1f) }
+    var offsetX by remember(file.id) { mutableFloatStateOf(0f) }
+    var offsetY by remember(file.id) { mutableFloatStateOf(0f) }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (File(file.path).isFile) {
+            val bitmap by produceState<Bitmap?>(null, file.path) {
+                value = withContext(Dispatchers.IO) { com.example.gestorempresa.data.media.decodePhotoBitmap(file.path, 2560) }
+            }
+            bitmap?.let { image -> Image(image.asImageBitmap(), file.name,
+                Modifier.fillMaxSize().pointerInput(file.id) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 6f)
+                        offsetX = if (scale == 1f) 0f else offsetX + pan.x
+                        offsetY = if (scale == 1f) 0f else offsetY + pan.y
+                    }
+                }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
+                contentScale = ContentScale.Fit) }
+        } else Text("La fotografía ya no está disponible en este dispositivo.", Modifier.padding(16.dp))
+    }
 }
 
 /** Abre el archivo en otra app (visor de PDF, galería…) o lo comparte (WhatsApp, correo…). */

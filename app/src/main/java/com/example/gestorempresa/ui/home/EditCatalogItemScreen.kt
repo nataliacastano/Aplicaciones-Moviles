@@ -33,6 +33,7 @@ import com.example.gestorempresa.data.local.entities.ProveedorEntity
 import com.example.gestorempresa.data.local.entities.SubcontratadoEntity
 import com.example.gestorempresa.data.local.entities.UnidadTrabajoEntity
 import com.example.gestorempresa.domain.phone.InternationalPhones
+import com.example.gestorempresa.domain.employee.EmployeeOptionalFields
 import com.example.gestorempresa.ui.advanced.map.AddressAutocompleteField
 import kotlinx.coroutines.launch
 
@@ -88,7 +89,9 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
         if (!recordExists) Text("No se encuentra este registro.", color = MaterialTheme.colorScheme.error)
         when (kind) {
             CatalogKind.PROJECTS -> {
-                ChoiceField("Tipo", type, listOf("SERVICIO", "PROYECTO"), !saving) { type = it }
+                ClassificationSurface("Clasificación · tipo") {
+                    ChoiceField("Tipo", type, listOf("SERVICIO", "PROYECTO"), !saving) { type = it }
+                }
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
                 if (type == "PROYECTO") EntryField("Cliente (opcional)", client, { client = it }, !saving)
                 AddressAutocompleteField(location, { typed ->
@@ -120,8 +123,12 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 },
                     !saving, attemptedPhoneSave, Modifier.focusRequester(phoneFocus).bringIntoViewRequester(phoneBring),
                     required = false, tagPrefix = "subcontractor-phone")
-                EntryField("Correo electrónico", email, { email = it }, !saving)
-                EntryField("Oficio *", trade, { trade = it }, !saving)
+                EntryField("Correo electrónico (opcional)", email, { email = it }, !saving)
+                SavedCatalogTextField(
+                    label = "Oficio *", value = trade, onChange = { trade = it }, enabled = !saving,
+                    classification = "Clasificación · oficio",
+                    options = state.employees.map { it.oficio } + state.subcontractors.map { it.oficio }
+                )
                 EntryField("Tarifa por hora (€)", amount, { amount = it }, !saving)
             }
             CatalogKind.SUPPLIERS -> {
@@ -134,16 +141,16 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 },
                     !saving, attemptedPhoneSave, Modifier.focusRequester(phoneFocus).bringIntoViewRequester(phoneBring),
                     required = false, tagPrefix = "supplier-phone")
-                EntryField("Correo electrónico", email, { email = it }, !saving)
+                EntryField("Correo electrónico (opcional)", email, { email = it }, !saving)
             }
             CatalogKind.MATERIALS -> {
                 EntryField("Nombre del material *", title, { title = it }, !saving)
                 SelectionField("Proveedor *", supplierId, state.suppliers.map { it.id to it.nombreEmpresa }, !saving) { supplierId = it }
-                EntryField("Unidad de medida *", unit, { unit = it }, !saving)
-                val previousUnits = state.materials.map { it.unidadMedida.trim() }.filter(String::isNotBlank).distinctBy { it.normalizedSearch() }
-                if (previousUnits.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    previousUnits.take(8).forEach { option -> AssistChip(onClick = { unit = option }, label = { Text(option) }, enabled = !saving) }
-                }
+                SavedCatalogTextField(
+                    label = "Unidad de medida *", value = unit, onChange = { unit = it }, enabled = !saving,
+                    classification = "Clasificación · unidad de medida",
+                    options = state.materials.map { it.unidadMedida }
+                )
                 EntryField("Precio unitario (€) *", amount, { amount = it }, !saving)
             }
             CatalogKind.EMPLOYEES -> Unit
@@ -152,36 +159,51 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
         Button(enabled = recordExists && !saving, modifier = Modifier.fillMaxWidth(), onClick = {
             error = null
             val number = amount.replace(',', '.').toDoubleOrNull()
+            val subcontractorRate = if (amount.isBlank()) 0.0 else number
             val savedPhone = if (phone.isBlank()) "" else InternationalPhones.toE164(phone, phoneRegion)
             when (kind) {
                 CatalogKind.PROJECTS -> {
                     if (title.isBlank() || location.isBlank() || !validDate(startDate) || (type == "PROYECTO" && endDate.isNotBlank() && (!validDate(endDate) || endDate < startDate))) error = "Revisa el nombre, la ubicación y las fechas."
-                    else vm.save({ updateProject(project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = if (type == "PROYECTO") client.trim() else "",
-                        direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
-                        latitud = locationLatitude, longitud = locationLongitude)) }, onBack)
+                    else {
+                        val updated = project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = if (type == "PROYECTO") client.trim() else "",
+                            direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
+                            latitud = locationLatitude, longitud = locationLongitude)
+                        if (updated == project) onBack() else vm.save({ updateProject(updated) }, onBack)
+                    }
                 }
                 CatalogKind.SUBCONTRACTORS -> {
                     attemptedPhoneSave = true
-                    if (title.isBlank() || trade.isBlank() || number == null || !number.isFinite() || number < 0) error = "Revisa el nombre, el oficio y la tarifa."
+                    if (title.isBlank() || trade.isBlank() || subcontractorRate == null || !subcontractorRate.isFinite() || subcontractorRate < 0) error = "Revisa el nombre, el oficio y la tarifa."
+                    else if (EmployeeOptionalFields.emailError(email) != null) error = EmployeeOptionalFields.emailError(email)
                     else if (savedPhone == null) {
                         error = "Revisa el teléfono y el prefijo internacional seleccionado."
                         scope.launch { phoneFocus.requestFocus(); phoneBring.bringIntoView() }
                     }
-                    else vm.save({ updateSubcontractor(subcontractor!!.copy(nombreComercial = title.trim(), personaContacto = contact.trim(), cifDni = tax.trim(),
-                        telefono = savedPhone, email = email.trim(), oficio = trade.trim(), tarifaHoraPorDefecto = number)) }, onBack)
+                    else {
+                        val updated = subcontractor!!.copy(nombreComercial = title.trim(), personaContacto = contact.trim(), cifDni = tax.trim(),
+                            telefono = savedPhone, email = email.trim(), oficio = trade.trim(), tarifaHoraPorDefecto = subcontractorRate)
+                        if (updated == subcontractor) onBack() else vm.save({ updateSubcontractor(updated) }, onBack)
+                    }
                 }
                 CatalogKind.SUPPLIERS -> {
                     attemptedPhoneSave = true
                     if (title.isBlank()) error = "Indica el nombre de la empresa."
+                    else if (EmployeeOptionalFields.emailError(email) != null) error = EmployeeOptionalFields.emailError(email)
                     else if (savedPhone == null) {
                         error = "Revisa el teléfono y el prefijo internacional seleccionado."
                         scope.launch { phoneFocus.requestFocus(); phoneBring.bringIntoView() }
                     }
-                    else vm.save({ updateSupplier(supplier!!.copy(nombreEmpresa = title.trim(), personaContacto = contact.trim(), cif = tax.trim(), telefono = savedPhone, email = email.trim())) }, onBack)
+                    else {
+                        val updated = supplier!!.copy(nombreEmpresa = title.trim(), personaContacto = contact.trim(), cif = tax.trim(), telefono = savedPhone, email = email.trim())
+                        if (updated == supplier) onBack() else vm.save({ updateSupplier(updated) }, onBack)
+                    }
                 }
                 CatalogKind.MATERIALS -> {
-                    if (title.isBlank() || unit.isBlank() || supplierId == null || number == null || !number.isFinite() || number <= 0) error = "Completa nombre, proveedor, unidad y precio válido."
-                    else vm.save({ updateMaterial(material!!.copy(nombreMaterial = title.trim(), proveedorId = supplierId!!, unidadMedida = unit.trim(), precioUnitario = number)) }, onBack)
+                    if (title.isBlank() || unit.isBlank() || supplierId == null || number == null || !number.isFinite() || number < 0) error = "Completa nombre, proveedor, unidad y precio válido."
+                    else {
+                        val updated = material!!.copy(nombreMaterial = title.trim(), proveedorId = supplierId!!, unidadMedida = unit.trim(), precioUnitario = number)
+                        if (updated == material) onBack() else vm.save({ updateMaterial(updated) }, onBack)
+                    }
                 }
                 CatalogKind.EMPLOYEES -> Unit
             }

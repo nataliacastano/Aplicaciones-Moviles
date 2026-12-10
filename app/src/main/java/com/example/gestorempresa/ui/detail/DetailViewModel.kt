@@ -73,10 +73,9 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
             .mapNotNull { use -> state.materials.firstOrNull { it.id == use.materialId }?.proveedorId }.distinct()
             .mapNotNull { supplierId -> state.suppliers.firstOrNull { it.id == supplierId } }
         return DetailContent(project.titulo, "${project.tipo} · ${project.estado}", listOf(
-            DetailSection("Datos del servicio", listOf(DetailField("Cliente", project.clienteNombre.ifBlank { "Sin cliente asociado" }), DetailField("Ubicación", project.direccionUbicacion,
+            DetailSection(if (project.tipo == "PROYECTO") "Datos del proyecto" else "Datos del servicio", listOf(DetailField("Cliente", project.clienteNombre.ifBlank { "Sin cliente asociado" }), DetailField("Ubicación", project.direccionUbicacion,
                 address = project.direccionUbicacion.takeIf { it.isNotBlank() }?.let { MapAddress(it, project.latitud, project.longitud, project.titulo) }),
-                DetailField("Fecha de inicio", project.fechaInicio), DetailField("Finalización prevista", project.fechaFin ?: "Sin fecha prevista"),
-                DetailField("Coordenadas", if (project.latitud != null && project.longitud != null) "${project.latitud}, ${project.longitud}" else "Sin ubicación en mapa"))),
+                DetailField("Fecha de inicio", project.fechaInicio), DetailField("Finalización prevista", project.fechaFin ?: "Sin fecha prevista"))),
             DetailSection("Equipo asignado", assignments.map { a -> DetailField(state.workerName(a.workerKind, a.workerId), a.workerKind) }
                 .ifEmpty { listOf(DetailField("Asignaciones", "Sin trabajadores asignados")) }),
             DetailSection("Horas registradas", hours.map { h -> DetailField(h.fecha,

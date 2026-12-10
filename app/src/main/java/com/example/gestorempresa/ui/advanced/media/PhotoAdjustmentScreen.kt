@@ -1,6 +1,7 @@
 package com.example.gestorempresa.ui.advanced.media
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,40 +61,47 @@ fun PhotoAdjustmentScreen(path: String, onConfirm: (File) -> Unit, onCancel: () 
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
                 Text(if (circleGuide) "Arrastra la imagen y pellizca para ampliar o reducir. Encuadra el rostro dentro del círculo."
-                    else "Arrastra la imagen y pellizca para ampliar o reducir. Se guardará lo que quede dentro del recuadro.")
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    val image = bitmap
-                    if (image == null) Text("No se puede mostrar la imagen. Si no aparece, cancela y prueba otra foto.")
-                    else {
-                        val side = minOf(maxWidth, maxHeight)
-                        val picture = remember(image) { image.asImageBitmap() }
-                        Canvas(Modifier.size(side).clipToBounds().background(Color.DarkGray).testTag("photo-crop-area")
-                            .pointerInput(image) {
-                                detectTransformGestures { _, pan, scale, _ ->
-                                    if (!saving) {
-                                        val z = (zoom * scale).coerceIn(1f, 6f)
-                                        val displayScale = size.width.toFloat() / min(image.width, image.height) * z
-                                        update(CropFrame(centerX - pan.x / (displayScale * image.width),
-                                            centerY - pan.y / (displayScale * image.height), z))
+                    else "Se conservará la fotografía completa, con su proporción original y sin recortar.")
+                if (circleGuide) {
+                    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        val image = bitmap
+                        if (image == null) Text("No se puede mostrar la imagen. Si no aparece, cancela y prueba otra foto.")
+                        else {
+                            val side = minOf(maxWidth, maxHeight)
+                            val picture = remember(image) { image.asImageBitmap() }
+                            Canvas(Modifier.size(side).clipToBounds().background(Color.DarkGray).testTag("photo-crop-area")
+                                .pointerInput(image) {
+                                    detectTransformGestures { _, pan, scale, _ ->
+                                        if (!saving) {
+                                            val z = (zoom * scale).coerceIn(1f, 6f)
+                                            val displayScale = size.width.toFloat() / min(image.width, image.height) * z
+                                            update(CropFrame(centerX - pan.x / (displayScale * image.width),
+                                                centerY - pan.y / (displayScale * image.height), z))
+                                        }
                                     }
-                                }
-                            }) {
-                            val frame = CropFrame(centerX, centerY, zoom).bounded(image.width, image.height)
-                            val scale = size.width / min(image.width, image.height) * frame.zoom
-                            withTransform({
-                                translate(size.width / 2 - frame.centerX * image.width * scale,
-                                    size.height / 2 - frame.centerY * image.height * scale)
-                                scale(scale, scale, pivot = Offset.Zero)
-                            }) { drawImage(picture) }
-                            drawRect(Color.White.copy(alpha = .8f), style = Stroke(2.dp.toPx()))
-                            if (circleGuide) drawCircle(Color.White.copy(alpha = .8f), radius = size.width / 2, style = Stroke(2.dp.toPx()))
+                                }) {
+                                val frame = CropFrame(centerX, centerY, zoom).bounded(image.width, image.height)
+                                val scale = size.width / min(image.width, image.height) * frame.zoom
+                                withTransform({
+                                    translate(size.width / 2 - frame.centerX * image.width * scale,
+                                        size.height / 2 - frame.centerY * image.height * scale)
+                                    scale(scale, scale, pivot = Offset.Zero)
+                                }) { drawImage(picture) }
+                                drawRect(Color.White.copy(alpha = .8f), style = Stroke(2.dp.toPx()))
+                                drawCircle(Color.White.copy(alpha = .8f), radius = size.width / 2, style = Stroke(2.dp.toPx()))
+                            }
                         }
                     }
+                    Text("Ampliación")
+                    Slider(zoom, { update(CropFrame(centerX, centerY, it)) }, valueRange = 1f..6f,
+                        enabled = bitmap != null && !saving, modifier = Modifier.testTag("photo-zoom"))
+                    TextButton(onClick = { update(CropFrame()) }, enabled = !saving) { Text("Restablecer encuadre") }
+                } else {
+                    Box(Modifier.weight(1f).fillMaxWidth().background(Color.DarkGray), contentAlignment = Alignment.Center) {
+                        bitmap?.let { Image(it.asImageBitmap(), "Vista completa de la fotografía", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                            ?: Text("No se puede mostrar la imagen. Si no aparece, cancela y prueba otra foto.")
+                    }
                 }
-                Text("Ampliación")
-                Slider(zoom, { update(CropFrame(centerX, centerY, it)) }, valueRange = 1f..6f,
-                    enabled = bitmap != null && !saving, modifier = Modifier.testTag("photo-zoom"))
-                TextButton(onClick = { update(CropFrame()) }, enabled = !saving) { Text("Restablecer encuadre") }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = onCancel, enabled = !saving, modifier = Modifier.weight(1f).testTag("photo-cancel")) { Text("Cancelar") }
@@ -102,7 +111,7 @@ fun PhotoAdjustmentScreen(path: String, onConfirm: (File) -> Unit, onCancel: () 
                         saving = true
                         scope.launch {
                             var result: File? = null
-                            try { val cropped = store.crop(image, frame); result = cropped; onConfirm(cropped); result = null }
+                            try { val cropped = if (circleGuide) store.crop(image, frame) else store.preserve(image); result = cropped; onConfirm(cropped); result = null }
                             catch (e: CancellationException) { throw e }
                             catch (_: Exception) { error = "No se pudo ajustar la imagen. Inténtalo de nuevo." }
                             finally { result?.let { store.discard(it.path) }; saving = false }

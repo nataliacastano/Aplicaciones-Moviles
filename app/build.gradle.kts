@@ -10,14 +10,19 @@ plugins {
     alias(libs.plugins.google.services) apply false
 }
 
-// Permite compilar antes de descargar la configuración real del proyecto del equipo.
-val authEmulatorHost = providers.gradleProperty("firebaseAuthEmulatorHost").orElse("").get()
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+}
+// Emulator opt-in can be configured in Android Studio's ignored local.properties, no terminal flags needed.
+val authEmulatorHost = providers.gradleProperty("firebaseAuthEmulatorHost")
+    .orElse(localProperties.getProperty("firebaseAuthEmulatorHost", "")).get()
+// La vinculación rápida solo se habilita en debug cuando Authentication/Firestore usan emuladores.
+val quickRegistrationWebBaseUrl = providers.gradleProperty("quickRegistrationWebBaseUrl")
+    .orElse(if (authEmulatorHost.isNotBlank()) "http://127.0.0.1:4173" else "").get()
 // Las pruebas de UI usan otra aplicación para que su desinstalación no borre datos de desarrollo.
 val homeUiTests = providers.gradleProperty("homeUiTests").orElse("false").get().toBoolean()
 // Opt-in local: una CA de desarrollo ya confiable en Windows, nunca incluida en Release.
-val localDebugTls = Properties().apply {
-    rootProject.file("local.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
-}.getProperty("debug.trustedCa", "false").toBoolean()
+val localDebugTls = localProperties.getProperty("debug.trustedCa", "false").toBoolean()
 if (file("google-services.json").isFile && authEmulatorHost.isBlank() && !homeUiTests) apply(plugin = "com.google.gms.google-services")
 
 android {
@@ -31,6 +36,7 @@ android {
         versionCode = 2
         versionName = "1.1"
         buildConfigField("String", "AUTH_EMULATOR_HOST", "\"\"")
+        buildConfigField("String", "QUICK_REGISTRATION_WEB_BASE_URL", "\"\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -40,6 +46,11 @@ android {
             val host = authEmulatorHost
             require(host.matches(Regex("[A-Za-z0-9.:-]*"))) { "Host de pruebas no válido" }
             buildConfigField("String", "AUTH_EMULATOR_HOST", "\"$host\"")
+            val webBase = quickRegistrationWebBaseUrl.trimEnd('/')
+            require(webBase.matches(Regex("https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._~!$&'()*+,;=:@%-]*)*|"))) {
+                "quickRegistrationWebBaseUrl debe ser una URL local/de desarrollo o quedar vacío."
+            }
+            buildConfigField("String", "QUICK_REGISTRATION_WEB_BASE_URL", "\"$webBase\"")
             manifestPlaceholders["authEmulatorCleartext"] = host.isNotBlank().toString()
             if (host.isNotBlank()) {
                 applicationIdSuffix = ".pruebas"
@@ -99,6 +110,7 @@ dependencies {
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
     implementation(libs.hilt.android)
+    implementation(libs.hilt.navigation.compose)
     ksp(libs.hilt.compiler)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

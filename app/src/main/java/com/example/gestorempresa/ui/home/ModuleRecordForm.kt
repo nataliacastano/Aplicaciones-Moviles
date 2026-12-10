@@ -1,11 +1,13 @@
 package com.example.gestorempresa.ui.home
 
+import com.example.gestorempresa.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.*
+import com.example.gestorempresa.ui.quickregistration.ComputerOutlineIcon
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -16,10 +18,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.data.local.*
 import com.example.gestorempresa.data.local.entities.*
 import com.example.gestorempresa.domain.phone.InternationalPhones
+import com.example.gestorempresa.domain.employee.EmployeeOptionalFields
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 
 @Composable fun ModuleRecordForm(route: String, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, initialSupplierId: Long? = null,
+    onQuickRegistration: () -> Unit = {},
     onRegisterSupplier: () -> Unit = {}, onRegisterWorker: (String) -> Unit = {},
     onSupplierCreated: ((Long) -> Unit)? = null, onMaterialCreated: ((Long) -> Unit)? = null, onBack: () -> Unit) {
     key(route) {
@@ -51,12 +55,28 @@ import kotlinx.coroutines.launch
         var error by rememberSaveable { mutableStateOf<String?>(null) }
         val saving by vm.saving.collectAsStateWithLifecycle()
         val saveError by vm.saveError.collectAsStateWithLifecycle()
+        fun clearNewRecordDraft() {
+            title = ""; contact = ""; phone = ""; phoneRegion = "ES"; attemptedPhoneSave = false
+            email = ""; tax = ""; trade = ""; amount = "0"; unit = "unidad"; zone = ""
+            workerKind = "EMPLEADO"; recordKind = "MEDICO"; workerId = null; selectedWorkerIds = emptySet()
+            workerSearch = ""; projectId = null; supplierId = initialSupplierId
+            date = LocalDate.now().toString(); error = null; vm.saveError.value = null
+        }
+        fun finishNewRecord() {
+            clearNewRecordDraft()
+            onBack()
+        }
         val workers = if (workerKind == "EMPLEADO") state.employees.filter { it.activo }.map { it.id to "${it.nombre} ${it.apellidos}" }
             else state.subcontractors.filter { it.activo }.map { it.id to it.nombreComercial }
         val titles = mapOf("subcontractor-new" to "Alta de subcontratado", "supplier-new" to "Nuevo proveedor", "material-new" to "Nuevo material",
             "assignment" to "Asignar una zona laboral", "obligation-new" to "Registrar aviso o vencimiento", "task-new" to "Nueva tarea")
         Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = onBack, enabled = !saving) { Text("Volver") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                TextButton(onClick = ::finishNewRecord, enabled = !saving) { Text("Volver") }
+                if (BuildConfig.DEBUG) IconButton(onClick = onQuickRegistration, enabled = !saving) {
+                    ComputerOutlineIcon(tint = MaterialTheme.colorScheme.onSurface, description = "Registro rápido desde ordenador")
+                }
+            }
             Text(titles[route].orEmpty(), style = MaterialTheme.typography.headlineMedium)
             if (state.loading) CircularProgressIndicator()
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error); Button(onClick = vm::retry) { Text("Reintentar") } }
@@ -73,7 +93,11 @@ import kotlinx.coroutines.launch
                         required = false, tagPrefix = if (route == "supplier-new") "supplier-phone" else "subcontractor-phone")
                     EntryField("Correo", email, { email = it }, !saving)
                     if (route == "subcontractor-new") {
-                        EntryField("Oficio *", trade, { trade = it }, !saving)
+                        SavedCatalogTextField(
+                            label = "Oficio *", value = trade, onChange = { trade = it }, enabled = !saving,
+                            classification = "Clasificación · oficio",
+                            options = state.employees.map { it.oficio } + state.subcontractors.map { it.oficio }
+                        )
                         EntryField("Tarifa orientativa €/h (0 si no se conoce)", amount, { amount = it }, !saving)
                         Text("La tarifa de cada trabajo se conserva en su parte; esta es solo una referencia.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -85,15 +109,13 @@ import kotlinx.coroutines.launch
                     if (state.suppliers.isEmpty()) {
                         Text("Para registrar este material necesitas asignarle un proveedor.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Button(enabled = !saving, onClick = onRegisterSupplier) { Text("Registrar proveedor") }
-                        TextButton(enabled = !saving, onClick = onBack) { Text("Cancelar") }
+                        TextButton(enabled = !saving, onClick = ::finishNewRecord) { Text("Cancelar") }
                     }
-                    EntryField("Unidad de medida *", unit, { unit = it }, !saving)
-                    val previousUnits = state.materials.map { it.unidadMedida.trim() }.filter(String::isNotBlank).distinctBy { it.normalizedSearch() }
-                    if (previousUnits.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        previousUnits.take(8).forEach { option ->
-                            AssistChip(onClick = { unit = option }, label = { Text(option) }, enabled = !saving)
-                        }
-                    }
+                    SavedCatalogTextField(
+                        label = "Unidad de medida *", value = unit, onChange = { unit = it }, enabled = !saving,
+                        classification = "Clasificación · unidad de medida",
+                        options = state.materials.map { it.unidadMedida }
+                    )
                     EntryField("Precio unitario en euros *", amount, { amount = it }, !saving)
                 }
                 "assignment", "obligation-new" -> {
@@ -119,7 +141,7 @@ import kotlinx.coroutines.launch
                         if (route == "assignment") Button(enabled = !saving, onClick = { onRegisterWorker(workerKind) }) {
                             Text(if (workerKind == "EMPLEADO") "Registrar empleado" else "Registrar subcontratado")
                         }
-                        if (route == "assignment") TextButton(enabled = !saving, onClick = onBack) { Text("Cancelar") }
+                        if (route == "assignment") TextButton(enabled = !saving, onClick = ::finishNewRecord) { Text("Cancelar") }
                     }
                     if (route == "assignment") {
                         Text("Añade zonas habituales sin sustituir las anteriores. También puedes asignar varias personas al mismo servicio.", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -152,7 +174,7 @@ import kotlinx.coroutines.launch
                         attemptedPhoneSave = true
                         val savedPhone = if (phone.isBlank()) "" else InternationalPhones.toE164(phone, phoneRegion)
                         if (title.isBlank() || (route == "subcontractor-new" && trade.isBlank())) error = "Completa los campos obligatorios."
-                        else if (email.isNotBlank() && !android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) error = "Revisa el correo."
+                        else if (EmployeeOptionalFields.emailError(email) != null) error = EmployeeOptionalFields.emailError(email)
                         else if (savedPhone == null) {
                             error = "Revisa el teléfono y el prefijo internacional seleccionado."
                             scope.launch { phoneFocus.requestFocus(); phoneBring.bringIntoView() }
@@ -160,14 +182,18 @@ import kotlinx.coroutines.launch
                     else if (route == "subcontractor-new" && cents == null) error = "La tarifa debe ser positiva o cero, con hasta dos decimales."
                         else if (route == "supplier-new") vm.saveResult({
                             addSupplier(ProveedorEntity(nombreEmpresa = title.trim(), cif = tax.trim(), telefono = savedPhone, email = email.trim(), personaContacto = contact.trim()))
-                        }) { id -> onSupplierCreated?.invoke(id) ?: onBack() }
+                        }) { id ->
+                            clearNewRecordDraft()
+                            onSupplierCreated?.invoke(id) ?: onBack()
+                        }
                         else vm.save({
                             addSubcontractor(SubcontratadoEntity(nombreComercial = title.trim(), personaContacto = contact.trim(), cifDni = tax.trim(), telefono = savedPhone, email = email.trim(), oficio = trade.trim(), tarifaHoraPorDefecto = cents!! / 100.0))
-                        }, onBack)
+                        }, ::finishNewRecord)
                     }
                     "material-new" -> {
                         if (title.isBlank() || unit.isBlank() || cents == null || state.suppliers.none { it.id == supplierId }) error = "Indica nombre, unidad, proveedor y un precio válido."
                         else vm.saveResult({ addMaterial(MaterialEntity(proveedorId = supplierId!!, nombreMaterial = title.trim(), unidadMedida = unit.trim(), precioUnitario = cents / 100.0)) }) { id ->
+                            clearNewRecordDraft()
                             onMaterialCreated?.invoke(id) ?: onBack()
                         }
                     }
@@ -183,14 +209,14 @@ import kotlinx.coroutines.launch
                                     zones.forEach { setWorkerMeta(HomeWorkerMeta(workerKind, worker, it)) }
                                     projectId?.let { assign(HomeAssignment(workerKind, worker, it)) }
                                 }
-                            }, onBack)
+                            }, ::finishNewRecord)
                         } else if (id == null || workers.none { it.first == id }) error = "Selecciona un trabajador activo."
                         else if (title.isBlank() || (date.isBlank() && recordKind != "DOCUMENTO") || (date.isNotBlank() && !validDate(date))) error = "Revisa descripción y fecha."
-                        else vm.save({ addObligation(HomeObligation(kind = recordKind, title = title.trim(), workerKind = workerKind, workerId = id, dueDate = date.ifBlank { null })) }, onBack)
+                        else vm.save({ addObligation(HomeObligation(kind = recordKind, title = title.trim(), workerKind = workerKind, workerId = id, dueDate = date.ifBlank { null })) }, ::finishNewRecord)
                     }
                     "task-new" -> {
                         if (title.isBlank() || !validDate(date) || state.projects.none { it.id == projectId && it.estado != "FINALIZADO" }) error = "Completa descripción, proyecto pendiente y fecha válida."
-                        else vm.save({ addTask(HomeTask(title = title.trim(), projectId = projectId!!, dueDate = date)) }, onBack)
+                        else vm.save({ addTask(HomeTask(title = title.trim(), projectId = projectId!!, dueDate = date)) }, ::finishNewRecord)
                     }
                 }
             }) { Text(if (saving) "Guardando…" else "Guardar") }

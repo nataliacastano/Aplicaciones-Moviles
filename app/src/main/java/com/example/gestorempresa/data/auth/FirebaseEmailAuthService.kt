@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.gestorempresa.BuildConfig
 import com.example.gestorempresa.domain.auth.*
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.FirebaseTooManyRequestsException
@@ -29,7 +30,7 @@ class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private v
             val name = "gestor-empresa-pruebas"
             FirebaseApp.getApps(context).firstOrNull { it.name == name }
                 ?: FirebaseApp.initializeApp(context, FirebaseOptions.Builder()
-                    .setProjectId("demo-gestor-empresa")
+                    .setProjectId("demo-registro-rapido")
                     .setApplicationId("1:1234567890:android:0123456789abcdef")
                     .setApiKey("AIzaSy" + "0".repeat(33)).build(), name)
         } else FirebaseApp.initializeApp(context)
@@ -93,6 +94,11 @@ class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private v
         catch (_: FirebaseNetworkException) { /* Conserva la sesión local válida durante una desconexión. */ }
         catch (_: TimeoutCancellationException) { }
         catch (e: CancellationException) { throw e }
+        catch (e: FirebaseException) {
+            // Auth Emulator loses its users when its in-memory state is reset, while Android
+            // still persists the old refresh token. Treat that terminal credential as signed out.
+            if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank() && e.isInvalidRefreshTokenFailure()) salir()
+        }
         catch (_: Exception) { /* Un fallo temporal del servicio no revoca una sesión. */ }
     }
 
@@ -126,4 +132,9 @@ class FirebaseEmailAuthService @Inject constructor(@ApplicationContext private v
             }
         }
     }
+
 }
+
+internal fun Throwable.isInvalidRefreshTokenFailure(): Boolean = generateSequence(this) { it.cause }
+    .take(8)
+    .any { cause -> cause.message?.contains("INVALID_REFRESH_TOKEN", ignoreCase = true) == true }

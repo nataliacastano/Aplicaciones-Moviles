@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,9 +114,11 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
                         if (kind == CatalogKind.EMPLOYEES) TextButton(onClick = { onEditEmployee(row.id) }) { Text("Editar empleado") }
                         if (kind == CatalogKind.PROJECTS) {
                             Text("${row.startDate} → ${row.endDate ?: "Sin fin previsto"}")
-                            val assignedPeople = state.assignments.filter { it.projectId == row.id }
-                                .map { state.workerName(it.workerKind, it.workerId) }.distinct()
-                            Text("Personal asignado: ${assignedPeople.joinToString().ifBlank { "Sin asignaciones" }}")
+                            if (row.type == "PROYECTO") {
+                                val assignedPeople = state.assignments.filter { it.projectId == row.id }
+                                    .map { state.workerName(it.workerKind, it.workerId) }.distinct()
+                                Text("Personal asignado: ${assignedPeople.joinToString().ifBlank { "Sin asignaciones" }}")
+                            }
                             ChoiceField("Cambiar estado", row.status, listOf("ACTIVO", "PAUSADO", "FINALIZADO"), !saving) {
                                 status -> vm.save({ setProjectStatus(row.id, status) }, {})
                             }
@@ -137,7 +140,7 @@ private fun ActiveFilter(label: String, onRemove: () -> Unit) {
 private fun CatalogPicture(row: CatalogRow, project: Boolean) {
     Surface(shape = if (project) RoundedCornerShape(12.dp) else CircleShape,
         color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(60.dp)) {
-        LocalImage(row.photoPath, row.title, Modifier.fillMaxSize(), maxSide = 256,
+        LocalImage(row.photoPath, row.title, Modifier.fillMaxSize(), contentScale = if (project) ContentScale.Fit else ContentScale.Crop, maxSide = 256,
             placeholder = if (project) ({ Box(contentAlignment = Alignment.Center) { Text("🏢", style = MaterialTheme.typography.titleLarge) } })
                 else ({ PersonPlaceholder(row.title.split(" ").take(2).mapNotNull { it.firstOrNull() }.joinToString("").uppercase()) }))
     }

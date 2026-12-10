@@ -63,6 +63,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
     var pendingName by rememberSaveable { mutableStateOf("") }
     var pendingMime by rememberSaveable { mutableStateOf("") }
     var replacingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var scanning by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var pickError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<HomeAttachment?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -123,12 +124,17 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
                 }
             }
             pickError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            OutlinedButton(enabled = !saving && !scanning, onClick = { scanning = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Escanear documento · varias páginas")
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !saving, onClick = { pickError = null; picker.launch(mimeTypes) }) { Text("Adjuntar documento") }
                 extraActions()
             }
         }
     }
+
+    if (scanning) DocumentScanDialog(ownerKind, ownerId, storage, workspace) { scanning = false }
 
     pendingUri?.let { uri ->
         AttachDocumentDialog(categoriesFor(ownerKind), saving, workspace.saveError.collectAsState().value, fileName = pendingName,

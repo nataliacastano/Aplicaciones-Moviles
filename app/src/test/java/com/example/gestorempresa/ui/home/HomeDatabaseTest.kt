@@ -11,14 +11,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.SQLiteMode
 import org.json.JSONObject
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
+@SQLiteMode(SQLiteMode.Mode.LEGACY)
 class HomeDatabaseTest {
     @Test fun migratesVersionOneWithoutLosingEmployees() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/1.json")!!.bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        context.getDatabasePath("home_empresa_900003.db").parentFile?.mkdirs()
         context.openOrCreateDatabase("home_empresa_900003.db", Context.MODE_PRIVATE, null).use { old ->
             val tables = schema.getJSONArray("entities")
             for (i in 0 until tables.length()) {

@@ -1,0 +1,250 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function anonymous() {
+      return signedIn() && request.auth.token.firebase.sign_in_provider == 'anonymous';
+    }
+    function verifiedOwner(uid) {
+      return signedIn()
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && exists(/databases/$(database)/documents/authProfiles/$(uid));
+    }
+    function pathSession(uid, sessionId) {
+      return /databases/$(database)/documents/companyData/$(uid)/quickSessions/$(sessionId);
+    }
+    function pathRequest(requestId) {
+      return /databases/$(database)/documents/quickLinkRequests/$(requestId);
+    }
+    function pathRequestSlot(browserUid) {
+      return /databases/$(database)/documents/quickLinkRequestSlots/$(browserUid);
+    }
+    function validCode(code) {
+      return code is string && code.matches('^[A-Z2-7]{26}$');
+    }
+
+    // POC only. The 26-character code is a random base32 nonce, never a password.
+    match /quickLinkRequests/{requestId} {
+      function validNewRequest() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['browserUid', 'createdAt', 'expiresAt', 'status'])
+          && d.keys().hasOnly(['browserUid', 'createdAt', 'expiresAt', 'status'])
+          && validCode(requestId)
+          && d.browserUid == request.auth.uid
+          && d.createdAt == request.time
+          && d.expiresAt is timestamp
+          && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(5, 'm')
+          && d.status == 'PENDING'
+          && getAfter(pathRequestSlot(request.auth.uid)).data.requestId == requestId;
+      }
+      allow create: if anonymous() && validNewRequest();
+      allow get: if (anonymous() && resource.data.browserUid == request.auth.uid)
+        || (signedIn() && request.auth.token.email_verified == true
+          && request.auth.token.firebase.sign_in_provider != 'anonymous');
+      allow list, delete: if false;
+      allow update: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && resource.data.status == 'PENDING'
+        && resource.data.expiresAt > request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'ownerUid', 'sessionId', 'authorizedAt'])
+        && request.resource.data.status == 'AUTHORIZED'
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.sessionId == requestId
+        && request.resource.data.authorizedAt == request.time
+        && getAfter(pathSession(request.auth.uid, requestId)).data.browserUid == resource.data.browserUid
+        && getAfter(pathSession(request.auth.uid, requestId)).data.active == true;
+    }
+
+    // At most one outstanding request per anonymous UID. This is only a per-identity
+    // cooldown: it cannot constrain an attacker who creates multiple anonymous UIDs.
+    match /quickLinkRequestSlots/{browserUid} {
+      function validSlot() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['requestId', 'createdAt', 'expiresAt'])
+          && d.keys().hasOnly(['requestId', 'createdAt', 'expiresAt'])
+          && validCode(d.requestId)
+          && d.createdAt == request.time
+          && d.expiresAt is timestamp
+          && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(5, 'm')
+          && getAfter(pathRequest(d.requestId)).data.browserUid == browserUid
+          && getAfter(pathRequest(d.requestId)).data.expiresAt == d.expiresAt;
+      }
+      allow get: if anonymous() && request.auth.uid == browserUid;
+      allow create: if anonymous() && request.auth.uid == browserUid && validSlot();
+      allow update: if anonymous() && request.auth.uid == browserUid
+        && resource.data.expiresAt <= request.time && validSlot();
+      allow list, delete: if false;
+    }
+
+    // Existing app data remains unavailable to browser identities. This explicit deny
+    // documents the boundary in the standalone POC rules.
+    match /companyData/{companyUid}/records/{recordId} {
+      allow read, write: if verifiedOwner(companyUid);
+    }
+    match /authProfiles/{uid} {
+      allow get: if verifiedOwner(uid);
+      allow list, write: if false;
+    }
+
+    match /companyData/{companyUid}/quickSessionLocks/active {
+      function lockDataValid() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['sessionId', 'expiresAt'])
+          && d.keys().hasAll(['sessionId', 'expiresAt'])
+          && d.sessionId is string
+          && d.expiresAt is timestamp
+          && getAfter(pathSession(companyUid, d.sessionId)).data.active == true
+          && getAfter(pathSession(companyUid, d.sessionId)).data.expiresAt == d.expiresAt;
+      }
+      allow get: if verifiedOwner(companyUid);
+      allow create: if verifiedOwner(companyUid)
+        && lockDataValid()
+        && getAfter(pathRequest(request.resource.data.sessionId)).data.ownerUid == companyUid;
+      allow update: if verifiedOwner(companyUid)
+        && (resource.data.expiresAt <= request.time
+          || get(pathSession(companyUid, resource.data.sessionId)).data.active == false)
+        && lockDataValid()
+        && getAfter(pathRequest(request.resource.data.sessionId)).data.ownerUid == companyUid;
+      allow list, delete: if false;
+    }
+
+    match /companyData/{companyUid}/quickSessions/{sessionId} {
+      function activeAndCurrent() {
+        return resource.data.active == true
+          && resource.data.expiresAt > request.time
+          && get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessionLocks/active).data.sessionId == sessionId;
+      }
+      function validSession() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['ownerUid', 'browserUid', 'requestId', 'startedAt', 'expiresAt', 'active', 'recordCount', 'lastSubmissionId'])
+          && d.keys().hasOnly(['ownerUid', 'browserUid', 'requestId', 'startedAt', 'expiresAt', 'active', 'recordCount', 'lastSubmissionId', 'revokedAt'])
+          && d.ownerUid == companyUid
+          && d.requestId == sessionId
+          && d.browserUid is string
+          && d.startedAt == request.time
+          && d.expiresAt is timestamp
+          && d.expiresAt > request.time
+          && d.expiresAt <= request.time + duration.value(2, 'h')
+          && d.active is bool
+          && d.recordCount is int
+          && d.lastSubmissionId is string;
+      }
+      allow get: if verifiedOwner(companyUid)
+        || (anonymous() && resource.data.browserUid == request.auth.uid);
+      allow list, delete: if false;
+      allow create: if verifiedOwner(companyUid)
+        && validSession()
+        && request.resource.data.active == true
+        && request.resource.data.recordCount == 0
+        && request.resource.data.lastSubmissionId == ''
+        && getAfter(pathRequest(sessionId)).data.status == 'AUTHORIZED'
+        && getAfter(pathRequest(sessionId)).data.ownerUid == companyUid
+        && getAfter(pathRequest(sessionId)).data.browserUid == request.resource.data.browserUid
+        && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickSessionLocks/active).data.sessionId == sessionId;
+      allow update: if (
+          verifiedOwner(companyUid)
+          && resource.data.active == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['active', 'revokedAt'])
+          && request.resource.data.active == false
+          && request.resource.data.revokedAt == request.time
+        ) || (
+          anonymous()
+          && activeAndCurrent()
+          && resource.data.browserUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['recordCount', 'lastSubmissionId'])
+          && request.resource.data.recordCount == resource.data.recordCount + 1
+          && request.resource.data.recordCount <= 200
+          && request.resource.data.lastSubmissionId is string
+          && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickInbox/$(request.resource.data.lastSubmissionId)).data.sessionId == sessionId
+          && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickInbox/$(request.resource.data.lastSubmissionId)).data.browserUid == request.auth.uid
+          && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickInbox/$(request.resource.data.lastSubmissionId)).data.submittedAt == request.time
+        );
+    }
+
+    match /companyData/{companyUid}/quickInbox/{submissionId} {
+      function validEntry() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['companyUid', 'sessionId', 'browserUid', 'submissionId', 'kind', 'data', 'submittedAt', 'status'])
+          && d.keys().hasOnly(['companyUid', 'sessionId', 'browserUid', 'submissionId', 'kind', 'data', 'submittedAt', 'status'])
+          && d.companyUid == companyUid
+          && d.sessionId is string
+          && d.browserUid == request.auth.uid
+          && d.submissionId == submissionId
+          && d.kind in ['employee', 'subcontractor', 'supplier', 'material', 'service', 'project']
+          && d.data is map
+          && d.submittedAt == request.time
+          && d.status == 'PENDING'
+          && validData(d.kind, d.data);
+      }
+      allow get: if verifiedOwner(companyUid)
+        || (anonymous() && resource.data.browserUid == request.auth.uid);
+      allow list: if verifiedOwner(companyUid);
+      allow create: if anonymous()
+        && validEntry()
+        && get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.browserUid == request.auth.uid
+        && get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.active == true
+        && get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.expiresAt > request.time
+        && get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.recordCount < 200
+        && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.recordCount
+          == get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.recordCount + 1
+        && getAfter(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(request.resource.data.sessionId)).data.lastSubmissionId == submissionId;
+      allow update: if verifiedOwner(companyUid)
+        && resource.data.status == 'PENDING'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'processedAt'])
+        && request.resource.data.status in ['IMPORTED', 'INVALID']
+        && request.resource.data.processedAt == request.time;
+      allow delete: if false;
+    }
+
+    // Deliberately minimal supplier references for form completion; no contact or tax data.
+    match /companyData/{companyUid}/quickSupplierReferences/{supplierId} {
+      function activeBrowserSession() {
+        let lock = get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessionLocks/active).data;
+        let session = get(/databases/$(database)/documents/companyData/$(companyUid)/quickSessions/$(lock.sessionId)).data;
+        return anonymous() && session.browserUid == request.auth.uid
+          && session.active == true && session.expiresAt > request.time;
+      }
+      function validReference() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['name']) && d.keys().hasOnly(['name'])
+          && d.name is string && d.name.size() > 0 && d.name.size() <= 120;
+      }
+      allow get, list: if verifiedOwner(companyUid) || activeBrowserSession();
+      allow create, update: if verifiedOwner(companyUid) && validReference();
+      allow delete: if false;
+    }
+
+    function validData(kind, data) {
+      return (kind == 'employee'
+          && data.keys().hasAll(['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'email', 'salarioBase', 'numeroSeguridadSocial', 'lugarResidencia', 'direccionPersonal'])
+          && data.keys().hasOnly(['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'email', 'salarioBase', 'numeroSeguridadSocial', 'lugarResidencia', 'direccionPersonal'])
+          && data.nombre is string && data.apellidos is string && data.dni is string && data.oficio is string
+          && data.jornada in ['COMPLETO', 'PARCIAL'] && data.telefono is string && data.email is string
+          && data.salarioBase is number && data.salarioBase >= 0 && data.numeroSeguridadSocial is string
+          && data.lugarResidencia is string && data.direccionPersonal is string)
+        || (kind == 'subcontractor'
+          && data.keys().hasAll(['nombreComercial', 'oficio'])
+          && data.keys().hasOnly(['nombreComercial', 'oficio', 'personaContacto', 'cifDni', 'telefono', 'email', 'tarifaHoraPorDefecto'])
+          && data.nombreComercial is string && data.oficio is string)
+        || (kind == 'supplier'
+          && data.keys().hasAll(['nombreEmpresa'])
+          && data.keys().hasOnly(['nombreEmpresa', 'cif', 'telefono', 'email', 'personaContacto'])
+          && data.nombreEmpresa is string)
+        || (kind == 'material'
+          && data.keys().hasAll(['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'])
+          && data.keys().hasOnly(['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'])
+          && data.proveedorId is string && data.nombreMaterial is string && data.unidadMedida is string
+          && data.precioUnitario is number && data.precioUnitario >= 0
+          && exists(/databases/$(database)/documents/companyData/$(request.resource.data.companyUid)/quickSupplierReferences/$(data.proveedorId)))
+        || ((kind == 'service' || kind == 'project')
+          && data.keys().hasAll(['nombre', 'ubicacion', 'fechaInicio'])
+          && data.keys().hasOnly(['nombre', 'ubicacion', 'fechaInicio', 'cliente', 'fechaFin'])
+          && data.nombre is string && data.ubicacion is string && data.fechaInicio is string);
+    }
+  }
+}

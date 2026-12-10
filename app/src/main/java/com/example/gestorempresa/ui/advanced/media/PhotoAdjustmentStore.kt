@@ -45,6 +45,14 @@ class PhotoAdjustmentStore(private val context: Context) {
             output
         } catch (e: Exception) { output.delete(); throw e }
     }
+    /** Keeps the whole decoded image and its aspect ratio for project/material photographs. */
+    suspend fun preserve(bitmap: Bitmap): File = withContext(Dispatchers.IO) {
+        val output = File(folder, "imagen_completa_${UUID.randomUUID()}.jpg")
+        try {
+            output.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+            output
+        } catch (e: Exception) { output.delete(); throw e }
+    }
     fun discard(path: String?) {
         val file = path?.let(::File) ?: return
         val parent = file.canonicalFile.parentFile

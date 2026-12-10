@@ -1,0 +1,18 @@
+{
+  "name": "quick-registration-phase0-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "npm run test:a && npm run test:b",
+    "test:a": "node --test poc.test.mjs",
+    "test:b": "node --test poc-protocol-b.test.mjs",
+    "test:phase1": "npm run test:phase1-b && npm run test:phase1-regression",
+    "test:phase1-b": "node --test poc-protocol-b.test.mjs",
+    "test:phase1-regression": "node --test poc-phase1-regression.test.mjs",
+    "test:web": "node --test web/*.test.mjs"
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "firebase": "^11.10.0"
+  }
+}

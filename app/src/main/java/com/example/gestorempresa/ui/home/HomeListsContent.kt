@@ -21,6 +21,9 @@ import com.example.gestorempresa.data.local.HomeSyncStatus
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.ui.advanced.AdvancedDetailFooter
 import com.example.gestorempresa.ui.advanced.AdvancedDetailHeader
+import com.example.gestorempresa.ui.advanced.ProjectDocumentsAccessContent
+import com.example.gestorempresa.ui.advanced.ProjectMaterialsAccessContent
+import com.example.gestorempresa.ui.advanced.ProjectWorkersAccessContent
 import com.example.gestorempresa.ui.advanced.dates.CalendarScreen
 import com.example.gestorempresa.ui.advanced.dates.dueItems
 import com.example.gestorempresa.ui.advanced.documents.AttachmentViewerScreen
@@ -32,6 +35,7 @@ import com.example.gestorempresa.ui.advanced.stats.StatsScreen
 import com.example.gestorempresa.domain.auth.SesionUsuario
 import com.example.gestorempresa.ui.detail.DetailScreen
 import com.example.gestorempresa.ui.detail.DetailViewModel
+import com.example.gestorempresa.ui.quickregistration.QuickRegistrationScreen
 import com.example.gestorempresa.ui.navigation.BarraSuperior
 import com.example.gestorempresa.ui.navigation.MenuLateral
 import com.example.gestorempresa.ui.navigation.OpcionMenu
@@ -90,7 +94,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var scheduleReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var movementInitialProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var movementInitialIncome by rememberSaveable(companyId) { mutableStateOf<Boolean?>(null) }
+    var movementInitialList by rememberSaveable(companyId) { mutableStateOf(false) }
     var movementReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
+    var projectSectionProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var projectSectionReturnDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var editingMovementId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var selectedDetail by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
     var deletingItem by remember(companyId) { mutableStateOf<CatalogSelection?>(null) }
@@ -125,9 +132,20 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     fun goBack() {
         if (viewingAttachmentId != null) { viewingAttachmentId = null; return }
         if (pickingLocationId != null) { pickingLocationId = null; return }
+        if (destination == "project-materials" || destination == "project-documents" || destination == "project-workers") {
+            val returnDetail = projectSectionReturnDetail
+            projectSectionReturnDetail = null
+            projectSectionProjectId = null
+            if (returnDetail != null) {
+                if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = returnDetail.kind.name
+                selectedDetail = returnDetail
+                return
+            }
+        }
         if (destination == "movement" && movementReturnDetail != null) {
             val returnDetail = movementReturnDetail!!
-            movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; editingMovementId = null
+            movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; movementInitialList = false; editingMovementId = null
             if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
             destination = returnDetail.kind.name; selectedDetail = returnDetail
             return
@@ -154,6 +172,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                 materialUsageReturnProjectId = null
                 materialUsageAutoSelectId = null
                 materialSupplierId = null
+                if (previousDestinations.lastOrNull() == "project-materials") previousDestinations.removeAt(previousDestinations.lastIndex)
                 if (previousDestinations.lastOrNull() == CatalogKind.PROJECTS.name) previousDestinations.removeAt(previousDestinations.lastIndex)
                 destination = CatalogKind.PROJECTS.name
                 selectedDetail = CatalogSelection(CatalogKind.PROJECTS, projectId)
@@ -268,11 +287,15 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             viewingAttachmentId != null -> {
                                 val file = state.attachments.firstOrNull { it.id == viewingAttachmentId }
                                 if (file == null) LaunchedEffect(Unit) { viewingAttachmentId = null }
-                                else AttachmentViewerScreen(file, state.attachmentOwnerName(file), storage, onBack = { viewingAttachmentId = null },
-                                    onDelete = { workspace.save({
-                                        if (file.ownerKind == "PROYECTO" && file.type == "FOTO") deleteProjectPhoto(file.ownerId, file.id)
-                                        else deleteAttachment(file.id)
-                                        storage.delete(file.path)
+                                else AttachmentViewerScreen(file, state.attachmentOwnerName(file), storage,
+                                    photoFiles = if (file.type == "FOTO") state.attachments.filter {
+                                        it.ownerKind == file.ownerKind && it.ownerId == file.ownerId && it.type == "FOTO"
+                                    } else listOf(file),
+                                    onBack = { viewingAttachmentId = null },
+                                    onDelete = { target -> workspace.save({
+                                        if (target.ownerKind == "PROYECTO" && target.type == "FOTO") deleteProjectPhoto(target.ownerId, target.id)
+                                        else deleteAttachment(target.id)
+                                        storage.delete(target.path)
                                     }) { viewingAttachmentId = null } })
                             }
                             pickingLocationId != null -> {
@@ -286,7 +309,31 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onOpenRelated = { selectedDetail = it },
                                 onOpenAddress = { address -> openInMapsApp(context, address.latitude, address.longitude, address.label, address.address) },
                                 listState = detailListState,
-                                header = { AdvancedDetailHeader(selectedDetail!!, state, workspace, storage, templates) },
+                                header = { AdvancedDetailHeader(selectedDetail!!, state, workspace, storage, templates,
+                                    onOpenProjectWorkers = { projectId ->
+                                        projectSectionProjectId = projectId
+                                        projectSectionReturnDetail = selectedDetail
+                                        navigate("project-workers")
+                                    },
+                                    onOpenProjectExpenses = { projectId ->
+                                        movementInitialProjectId = projectId
+                                        movementInitialIncome = null
+                                        movementInitialList = true
+                                        movementReturnDetail = selectedDetail
+                                        selectedDetail = null
+                                        editingMovementId = null
+                                        navigate("movement")
+                                    },
+                                    onOpenProjectMaterials = { projectId ->
+                                        projectSectionProjectId = projectId
+                                        projectSectionReturnDetail = selectedDetail
+                                        navigate("project-materials")
+                                    },
+                                    onOpenProjectDocuments = { projectId ->
+                                        projectSectionProjectId = projectId
+                                        projectSectionReturnDetail = selectedDetail
+                                        navigate("project-documents")
+                                    }) },
                                 footer = {
                                 AdvancedDetailFooter(selectedDetail!!, state, workspace, storage, session.empresa.nombre,
                                         onOpenAttachment = { viewingAttachmentId = it.id },
@@ -311,6 +358,13 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                             selectedDetail = null
                                             editingMovementId = null
                                             navigate("movement")
+                                        },
+                                        onManageProjectWorkers = { projectId ->
+                                            scheduleReturnDetail = selectedDetail
+                                            scheduleWorkerKind = null
+                                            scheduleWorkerId = null
+                                            scheduleProjectId = projectId
+                                            navigate("labor-calendar")
                                         })
                                 },
                                 actions = {
@@ -368,6 +422,29 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                     destination = it.kind.name
                                     scheduleReturnDetail = null
                                 })
+                            destination == "project-materials" && projectSectionProjectId != null ->
+                                ProjectMaterialsAccessContent(projectSectionProjectId!!, state, workspace,
+                                    onRegisterMaterial = { projectId ->
+                                        materialUsageReturnProjectId = projectId
+                                        materialUsageAutoSelectId = null
+                                        materialSupplierId = null
+                                        materialSupplierDetailReturnId = null
+                                        navigate("material-new")
+                                    }, onBack = { goBack() })
+                            destination == "project-workers" && projectSectionProjectId != null ->
+                                ProjectWorkersAccessContent(projectSectionProjectId!!, state, onManage = { projectId ->
+                                    scheduleReturnDetail = projectSectionReturnDetail
+                                    scheduleWorkerKind = null
+                                    scheduleWorkerId = null
+                                    scheduleProjectId = projectId
+                                    projectSectionReturnDetail = null
+                                    projectSectionProjectId = null
+                                    navigate("labor-calendar")
+                                    if (previousDestinations.lastOrNull() == "project-workers") previousDestinations.removeAt(previousDestinations.lastIndex)
+                                }, onBack = { goBack() })
+                            destination == "project-documents" && projectSectionProjectId != null ->
+                                ProjectDocumentsAccessContent(projectSectionProjectId!!, state, storage, workspace,
+                                    onOpenAttachment = { viewingAttachmentId = it.id }, onBack = { goBack() })
                             kind != null -> CatalogScreen(kind, state, workspace, { navigate("home") }, ::navigate,
                                 onSelect = { selection -> if (onOpenDetails != null) onOpenDetails(selection) else selectedDetail = selection },
                                 onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") })
@@ -375,10 +452,13 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination in listOf("employee-new", "employee-edit", "project-new", "movement", "daily") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     HomeEntryForm(destination, workspace, state, onBack = { goBack() },
+                                        onQuickRegistration = { navigate("quick-registration") },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
                                         storage = storage,
+                                        onOpenAttachment = { viewingAttachmentId = it.id },
                                         initialProjectId = movementInitialProjectId,
                                         initialIncome = movementInitialIncome,
+                                        initialMovementList = movementInitialList,
                                         editingMovement = state.movements.firstOrNull { it.id == editingMovementId },
                                         onEditMovement = { id -> editingMovementId = id })
                                 }
@@ -389,6 +469,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination in listOf("subcontractor-new", "supplier-new", "material-new", "assignment", "obligation-new", "task-new") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     ModuleRecordForm(route = destination, state = state, vm = workspace, initialSupplierId = materialSupplierId,
+                                        onQuickRegistration = { navigate("quick-registration") },
                                         onRegisterSupplier = {
                                             materialSupplierReturnToMaterial = destination == "material-new"
                                             navigate("supplier-new")
@@ -427,7 +508,9 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         },
                                         onBack = { goBack() })
                                 }
+                            destination == "quick-registration" -> QuickRegistrationScreen(onBack = { goBack() }, homeDatabase = homeDatabase, companyUid = syncUid)
                             else -> HomeScreen(stateOverride = state.summary(session.usuario.nombre, session.empresa.nombre, warnDays = warnDays),
+                                onQuickRegistrationClick = { navigate("quick-registration") },
                                 calendarItems = state.dueItems(),
                                 onEmpleadosClick = { navigate("EMPLOYEES") }, onObrasClick = { navigate("PROJECTS") },
                                 onAltaEmpleado = { navigate("employee-new") }, onNuevaObra = { navigate("project-new") },

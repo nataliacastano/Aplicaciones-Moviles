@@ -10,6 +10,7 @@ kotlin = "2.2.21"
 ksp = "2.3.6"
 room = "2.8.4"
 hilt = "2.57.2"
+hiltNavigationCompose = "1.2.0"
 navigation3 = "1.0.1"
 # Firebase 35 requiere metadatos Kotlin 2.4; esta línea es compatible con Kotlin 2.2.
 firebaseBom = "34.7.0"
@@ -46,6 +47,7 @@ kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serializa
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version = "1.10.2" }
 hilt-android = { module = "com.google.dagger:hilt-android", version.ref = "hilt" }
 hilt-compiler = { module = "com.google.dagger:hilt-compiler", version.ref = "hilt" }
+hilt-navigation-compose = { module = "androidx.hilt:hilt-navigation-compose", version.ref = "hiltNavigationCompose" }
 firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
 firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }
