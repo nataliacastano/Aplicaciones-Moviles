@@ -1,30 +1,33 @@
 package com.example.gestorempresa.ui.home
 
 import androidx.compose.foundation.background
-import com.example.gestorempresa.BuildConfig
-import com.example.gestorempresa.ui.quickregistration.ComputerOutlineIcon
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-
-import com.example.gestorempresa.ui.home.components.KpiCard
-import com.example.gestorempresa.ui.home.components.BalanceCard
-import com.example.gestorempresa.ui.home.components.AlertsSection
-import com.example.gestorempresa.ui.home.components.QuickActions
+import com.example.gestorempresa.BuildConfig
 import com.example.gestorempresa.ui.advanced.dates.DueItem
+import com.example.gestorempresa.ui.home.components.AttentionSection
+import com.example.gestorempresa.ui.home.components.BalanceCard
+import com.example.gestorempresa.ui.home.components.QuickActions
+import com.example.gestorempresa.ui.home.components.UpcomingEventsSection
 import java.time.LocalDate
 
+/**
+ * Inicio: panel de control sencillo. El título «Inicio» y la campana de alertas están en la barra superior.
+ * Orden: resumen general · Requiere tu atención (solo si hay avisos) · Acciones rápidas · Próximos eventos ·
+ * Resumen económico. Todos los datos salen de la base de datos de la empresa y se actualizan solos.
+ *
+ * Los parámetros anteriores (onParteDiario, onSectionClick…) se mantienen para no romper a quien los usa;
+ * el parte diario sigue disponible desde el menú lateral y el calendario laboral.
+ */
 @Composable
 fun HomeScreen(
     modifier: Modifier = Modifier,
@@ -41,133 +44,87 @@ fun HomeScreen(
     onSectionClick: (String) -> Unit = {},
     onOpenAllAlerts: () -> Unit = {},
     calendarItems: List<DueItem> = emptyList(),
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    onOpenEvent: (DueItem) -> Unit = {},
+    onOpenCalendar: () -> Unit = { onSectionClick("calendar") },
+    onOpenMovements: () -> Unit = { onSectionClick("movements") },
+    quickRegistrationAvailable: Boolean = BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED,
+    today: LocalDate = LocalDate.now()
 ) {
     val observedState = homeViewModel?.state?.collectAsStateWithLifecycle()?.value
     val uiState = stateOverride ?: observedState?.summary("", "") ?: HomeUiState()
+    val events = remember(calendarItems, today) { upcomingEvents(calendarItems, today) }
 
     LazyColumn(
-        modifier = modifier
-            .testTag("home-list")
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = modifier.testTag("home-list").fillMaxSize().background(MaterialTheme.colorScheme.background),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-
+        // Resumen general, discreto, debajo del encabezado.
         item {
             Text(
-                text = "Gestión de empresa",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
+                text = "${uiState.obrasActivas} ${if (uiState.obrasActivas == 1) "servicio/proyecto" else "servicios/proyectos"} · " +
+                    "${uiState.trabajadoresAsignados} ${if (uiState.trabajadoresAsignados == 1) "trabajador asignado" else "trabajadores asignados"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("home-overview")
             )
         }
 
-        if (BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED) item {
-            OutlinedButton(onClick = onQuickRegistrationClick, modifier = Modifier.fillMaxWidth()) {
-                ComputerOutlineIcon(tint = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.width(8.dp))
-                Text("Registro rápido desde ordenador")
-            }
-        }
-
-        if (!uiState.isLoading && uiState.error == null) {
-            item {
-                AlertsSection(
-                    alertas = uiState.listaAlertas,
-                    onAlertClick = onAlertClick,
-                    onOpenAll = onOpenAllAlerts
-                )
-            }
-        }
-
-        item { HomeCalendarPreview(calendarItems, onOpen = { onSectionClick("calendar") }) }
-
-        if (uiState.isLoading) {
-            item {
-                CircularProgressIndicator()
-            }
-        } else if (uiState.error != null) {
-            item {
-                Text(
-                    text = uiState.error ?: "Error desconocido",
-                    color = MaterialTheme.colorScheme.error
-                )
-                Button(onClick = onRetry) { Text("Reintentar") }
-            }
-        } else {
-
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    KpiCard(
-                        titulo = "Servicios activos",
-                        valor = "${uiState.obrasActivas} / ${uiState.totalObras}",
-                        descripcion = "En marcha",
-                        colorDescripcion = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.weight(1f),
-                        onClick = onObrasClick
-                    )
-
-                    KpiCard(
-                        titulo = "Empleados hoy",
-                        valor = "${uiState.trabajadoresEnCampo} op.",
-                        descripcion = "Con parte registrado hoy",
-                        modifier = Modifier.weight(1f),
-                        onClick = onEmpleadosClick
-                    )
+        when {
+            uiState.isLoading -> item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            uiState.error != null -> item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(uiState.error, color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = onRetry) { Text("Reintentar") }
                 }
             }
-
-            item {
-                BalanceCard(
-                    ingresos = uiState.ingresos,
-                    gastos = uiState.gastos
-                )
+            // Solo aparece cuando hay algo que resolver: sin avisos no ocupa espacio.
+            uiState.listaAlertas.isNotEmpty() -> item {
+                AttentionSection(uiState.listaAlertas, onAlertClick = onAlertClick, onOpenAll = onOpenAllAlerts, onOpenSection = onSectionClick)
             }
+        }
 
-            item {
-                QuickActions(
-                    onNuevaObra = onNuevaObra,
-                    onAltaEmpleado = onAltaEmpleado,
-                    onMovimiento = onMovimiento,
-                    onParteDiario = onParteDiario
-                )
-            }
+        item {
+            SectionTitle("Acciones rápidas")
+            Spacer(Modifier.height(8.dp))
+            QuickActions(
+                onNuevoServicio = onNuevaObra,
+                onAnadirTrabajador = onAltaEmpleado,
+                onRegistrarMovimiento = onMovimiento,
+                onRegistroRapido = onQuickRegistrationClick,
+                registroRapidoDisponible = quickRegistrationAvailable
+            )
+        }
 
+        item {
+            UpcomingEventsSection(events, onOpenEvent = onOpenEvent, onOpenCalendar = onOpenCalendar)
+        }
+
+        if (!uiState.isLoading && uiState.error == null) item {
+            BalanceCard(
+                ingresosCents = uiState.ingresosRegistradosCents,
+                gastosCents = uiState.gastosRegistradosCents,
+                periodo = uiState.periodoResumen,
+                onVerMovimientos = onOpenMovements
+            )
         }
     }
 }
 
+/** Título de sección de Inicio; se anuncia como encabezado para los lectores de pantalla. */
 @Composable
-private fun HomeCalendarPreview(items: List<DueItem>, onOpen: () -> Unit) {
-    val today = LocalDate.now()
-    val next = remember(items, today) { items.filter { !it.done && !it.date.isBefore(today) }.take(3) }
-    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Agenda próxima", style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = onOpen) { Text("Abrir calendario") }
-            }
-            if (next.isEmpty()) Text("No hay fechas próximas registradas.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else next.forEach { item ->
-                Text("${item.date} · ${item.kind.label}: ${item.title}", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground,
+        modifier = modifier.semantics { heading() })
 }
 
-@androidx.compose.ui.tooling.preview.Preview(
-    name = "Inicio · Gestión de empresa",
-    showBackground = true,
-    widthDp = 393,
-    heightDp = 852
-)
+@androidx.compose.ui.tooling.preview.Preview(name = "Inicio", showBackground = true, widthDp = 393, heightDp = 852)
 @Composable
 private fun HomeScreenPreview() {
     MaterialTheme {
-        HomeScreen()
+        HomeScreen(stateOverride = HomeUiState(obrasActivas = 3, trabajadoresAsignados = 5, ingresosRegistradosCents = 120_000,
+            gastosRegistradosCents = 45_050, periodoResumen = "Diciembre de 2026",
+            listaAlertas = listOf(HomeAlert(0, "Contrato de Ana", "Vence: 2026-12-12", AlertType.DOCUMENTACION))))
     }
 }

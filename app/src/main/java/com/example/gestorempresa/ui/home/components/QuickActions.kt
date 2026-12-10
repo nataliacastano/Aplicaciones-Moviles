@@ -1,89 +1,65 @@
 package com.example.gestorempresa.ui.home.components
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddCircle
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.gestorempresa.ui.theme.LocalTemaOscuro
+import com.example.gestorempresa.ui.quickregistration.ComputerOutlineIcon
 
+/**
+ * Las cuatro acciones más habituales en una cuadrícula de 2 × 2. Los textos pueden ocupar dos líneas
+ * (no se cortan con fuentes grandes) y cada botón mide al menos 64 dp de alto, cómodo de pulsar.
+ * «Registro rápido desde ordenador» abre la función que ya existe, con el mismo estilo que las demás.
+ */
 @Composable
 fun QuickActions(
-    onNuevaObra: () -> Unit,
-    onAltaEmpleado: () -> Unit,
-    onMovimiento: () -> Unit,
-    onParteDiario: () -> Unit,
-    modifier: Modifier = Modifier
+    onNuevoServicio: () -> Unit,
+    onAnadirTrabajador: () -> Unit,
+    onRegistrarMovimiento: () -> Unit,
+    onRegistroRapido: () -> Unit,
+    modifier: Modifier = Modifier,
+    registroRapidoDisponible: Boolean = true
 ) {
-    // En modo oscuro se usan tonos más claros para que el texto se lea sobre fondo oscuro.
-    val oscuro = LocalTemaOscuro.current
-
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = "ACCIONES RÁPIDAS",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Row(
-            modifier = Modifier.horizontalScroll(
-                rememberScrollState()
-            ),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickActionButton(
-                texto = "+ Nuevo servicio",
-                color = if (oscuro) Color(0xFFFFB77C) else Color(0xFF9A4C00),
-                onClick = onNuevaObra
-            )
-
-            QuickActionButton(
-                texto = "+ Alta empleado",
-                color = if (oscuro) Color(0xFF9DC7EC) else Color(0xFF285E8E),
-                onClick = onAltaEmpleado
-            )
-
-            QuickActionButton(
-                texto = "Gasto / Ingreso",
-                color = if (oscuro) Color(0xFF8FD6B0) else Color(0xFF22684A),
-                onClick = onMovimiento
-            )
-
-            QuickActionButton(
-                texto = "Parte diario",
-                color = if (oscuro) Color(0xFFD3B5F5) else Color(0xFF67408C),
-                onClick = onParteDiario
-            )
+    val tint = MaterialTheme.colorScheme.primary
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickActionTile("Nuevo servicio", Modifier.weight(1f), onNuevoServicio) {
+                Icon(Icons.Outlined.AddCircle, contentDescription = null, tint = tint)
+            }
+            QuickActionTile("Añadir trabajador", Modifier.weight(1f), onAnadirTrabajador) {
+                Icon(Icons.Outlined.Person, contentDescription = null, tint = tint)
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            QuickActionTile("Registrar movimiento", Modifier.weight(1f), onRegistrarMovimiento) {
+                Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                    Text("€", color = tint, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                }
+            }
+            if (registroRapidoDisponible) QuickActionTile("Registro rápido desde ordenador", Modifier.weight(1f).testTag("quick-registration-entry"), onRegistroRapido) {
+                ComputerOutlineIcon(tint = tint)
+            } else Spacer(Modifier.weight(1f))
         }
     }
 }
 
 @Composable
-private fun QuickActionButton(
-    texto: String,
-    color: Color,
-    onClick: () -> Unit
-) {
-    OutlinedButton(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Text(
-            text = texto,
-            color = color
-        )
+private fun QuickActionTile(text: String, modifier: Modifier, onClick: () -> Unit, icon: @Composable () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = modifier.fillMaxHeight().heightIn(min = 64.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            icon()
+            Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
+        }
     }
 }
-
