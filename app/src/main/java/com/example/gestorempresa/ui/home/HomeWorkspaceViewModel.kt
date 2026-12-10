@@ -8,7 +8,11 @@ import com.example.gestorempresa.ui.advanced.stats.monthlyValues
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import com.example.gestorempresa.ui.advanced.dates.DueItem
 import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class HomeWorkspaceState(
     val employees: List<EmpleadoEntity> = emptyList(),
@@ -78,9 +82,41 @@ data class HomeWorkspaceState(
             documentosPendientes = obligations.count { !it.resolved && it.kind == "DOCUMENTO" },
             cursosProximos = due.count { it.kind == "CURSO" }, medicosProximos = due.count { it.kind == "MEDICO" },
             tareasPendientes = pending.size, trabajosPendientes = projects.count { it.estado != "FINALIZADO" },
-            proximasTareas = pending.take(5).map { "${it.dueDate} · ${it.title}" })
+            proximasTareas = pending.take(5).map { "${it.dueDate} · ${it.title}" },
+            trabajadoresAsignados = assignedWorkerCount(today),
+            ingresosRegistradosCents = registeredMonth(today, income = true),
+            gastosRegistradosCents = registeredMonth(today, income = false),
+            periodoResumen = YearMonth.from(today).format(DateTimeFormatter.ofPattern("MMMM 'de' yyyy", Locale.forLanguageTag("es-ES")))
+                .replaceFirstChar { it.titlecase(Locale.forLanguageTag("es-ES")) })
+    }
+
+    /**
+     * Trabajadores en activo con una asignación o un turno vigente en un servicio/proyecto activo.
+     * Cada persona cuenta una sola vez aunque esté en varios servicios.
+     */
+    fun assignedWorkerCount(today: LocalDate = LocalDate.now()): Int {
+        val active = projects.filter { it.estado == "ACTIVO" }.mapTo(mutableSetOf()) { it.id }
+        val day = today.toString()
+        fun workerActive(kind: String, id: Long) = if (kind == "EMPLEADO") employees.any { it.id == id && it.activo }
+            else subcontractors.any { it.id == id && it.activo }
+        return (assignments.filter { it.projectId in active }.map { it.workerKind to it.workerId } +
+            shifts.filter { it.projectId in active && it.endDate >= day }.map { it.workerKind to it.workerId })
+            .distinct().count { (kind, id) -> workerActive(kind, id) }
+    }
+
+    /** Suma en céntimos de los movimientos registrados del mes (por la fecha de fin del periodo si la tiene). */
+    fun registeredMonth(today: LocalDate, income: Boolean): Long {
+        val month = YearMonth.from(today).toString()
+        return movements.filter { it.income == income && (it.periodEnd ?: it.date).startsWith(month) }.sumOf { it.amountCents }
     }
 }
+
+/** Próximos acontecimientos de Inicio: pendientes, de hoy en adelante y del más cercano al más lejano. */
+fun upcomingEvents(items: List<DueItem>, today: LocalDate = LocalDate.now(), limit: Int = 3): List<DueItem> =
+    items.filter { !it.done && !it.date.isBefore(today) }.sortedWith(compareBy({ it.date }, { it.kind.ordinal }, { it.title })).take(limit)
+
+/** Error que se puede mostrar tal cual al usuario (por ejemplo, un justificante que no se ha podido copiar). */
+class HomeSaveException(message: String) : Exception(message)
 
 open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
     private val mutableState = MutableStateFlow(HomeWorkspaceState())
@@ -90,6 +126,8 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
     val saveError = MutableStateFlow<String?>(null)
     val catalogFilters = MutableStateFlow<Map<CatalogKind, CatalogFilters>>(emptyMap())
     fun filter(kind: CatalogKind, value: CatalogFilters) { catalogFilters.update { it + (kind to value) } }
+    /** Filtros de Movimientos: se conservan al abrir un movimiento y volver a la lista. */
+    val movementFilters = MutableStateFlow(MovementFilterState())
     init { retry() }
     fun retry() {
         observation?.cancel()
@@ -117,6 +155,7 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
         viewModelScope.launch {
             try { dao.action(); onSuccess() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: HomeSaveException) { saveError.value = e.message }
             catch (_: Exception) { saveError.value = "No se ha podido guardar. Inténtalo de nuevo." }
             finally { saving.value = false }
         }
@@ -129,6 +168,7 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
         viewModelScope.launch {
             try { onSuccess(dao.action()) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: HomeSaveException) { saveError.value = e.message }
             catch (_: Exception) { saveError.value = "No se ha podido guardar. Inténtalo de nuevo." }
             finally { saving.value = false }
         }

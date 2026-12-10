@@ -53,8 +53,18 @@ data class HomeUiState(
     val medicosProximos: Int = 0,
     val tareasPendientes: Int = 0,
     val trabajosPendientes: Int = 0,
-    val proximasTareas: List<String> = emptyList()
+    val proximasTareas: List<String> = emptyList(),
+
+    // Panel de Inicio (rediseño). Trabajadores distintos con asignación o turno vigente en un servicio activo.
+    val trabajadoresAsignados: Int = 0,
+    // Resumen económico de Inicio: solo movimientos registrados (en céntimos, sin errores de redondeo).
+    // Los costes calculados de horas y materiales siguen en [gastos] y en Estadísticas.
+    val ingresosRegistradosCents: Long = 0,
+    val gastosRegistradosCents: Long = 0,
+    val periodoResumen: String = ""
 ) {
+    val balanceRegistradoCents: Long get() = ingresosRegistradosCents - gastosRegistradosCents
+
     // Calcula la diferencia entre ingresos y gastos.
     val balance: Double
         get() = ingresos - gastos

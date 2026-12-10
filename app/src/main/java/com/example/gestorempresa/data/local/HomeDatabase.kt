@@ -78,6 +78,33 @@ interface HomeDao {
         deleteMovement(id)
     }
     @Query("DELETE FROM movimientos WHERE id = :id") suspend fun removeSyncedMovement(id: Long)
+    @Query("SELECT * FROM home_attachments WHERE ownerKind = 'MOVIMIENTO' AND ownerId = :id")
+    suspend fun movementReceipts(id: Long): List<HomeAttachment>
+    /** Cuántos adjuntos (de cualquier ficha) apuntan a un mismo archivo del móvil. */
+    @Query("SELECT COUNT(*) FROM home_attachments WHERE path = :path") suspend fun attachmentsUsingPath(path: String): Int
+
+    /**
+     * Crea o actualiza un movimiento con sus justificantes en una sola transacción: si algo falla no queda
+     * un movimiento a medias. [removedReceiptIds] solo puede quitar justificantes de este movimiento.
+     * Devuelve el id del movimiento y las rutas de archivo que ya no usa ninguna ficha (se pueden borrar).
+     */
+    @Transaction suspend fun saveMovementWithReceipts(value: HomeMovement, newReceipts: List<HomeAttachment>,
+        removedReceiptIds: Set<Long> = emptySet()): Pair<Long, List<String>> {
+        val movementId = if (value.id > 0 && movementExists(value.id)) { updateMovement(value); value.id } else addMovement(value)
+        val removed = if (removedReceiptIds.isEmpty()) emptyList() else movementReceipts(movementId).filter { it.id in removedReceiptIds }
+        removed.forEach { deleteAttachment(it.id) }
+        newReceipts.forEach { addAttachment(it.copy(id = 0, ownerKind = "MOVIMIENTO", ownerId = movementId)) }
+        return movementId to removed.map { it.path }.distinct().filter { attachmentsUsingPath(it) == 0 }
+    }
+
+    /** Elimina un movimiento y sus justificantes. Devuelve solo los archivos que no comparte otra ficha. */
+    @Transaction suspend fun deleteMovementKeepingSharedFiles(id: Long): List<String> {
+        val receipts = movementReceipts(id)
+        deleteAttachmentsOf("MOVIMIENTO", id)
+        deleteMovement(id)
+        return receipts.map { it.path }.distinct().filter { attachmentsUsingPath(it) == 0 }
+    }
+    @Query("SELECT EXISTS(SELECT 1 FROM movimientos WHERE id = :id)") suspend fun movementExists(id: Long): Boolean
     @Query("SELECT * FROM subcontratados ORDER BY nombreComercial")
     fun subcontractors(): Flow<List<SubcontratadoEntity>>
     @Query("SELECT * FROM proveedores ORDER BY nombreEmpresa")
