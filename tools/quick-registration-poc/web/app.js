@@ -1,18 +1,22 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js';
-import { connectAuthEmulator, getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
+import { getAuth, signInAnonymously } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js';
 import { clearSessionRecovery, readSessionRecovery, saveSessionRecovery } from './session-recovery.js';
 import { normalizeQuickPhone, phoneCountryLabel, PHONE_COUNTRIES } from './phone-countries.js';
 import { validEmployeeName, validSpanishDni, validOptionalEmployeeEmail, normalizeOptionalSocialSecurity } from './employee-validation.js';
+import { suggestedQuickRegistrationKind } from './quick-registration-source.js';
 import { isLocalEmulatorHost, validateHostedFirebaseConfig } from './firebase-runtime.js';
+import { consumeInvitationToken } from './invitation-link.js';
 import {
-  collection, connectFirestoreEmulator, doc, getDoc, getDocFromServer, getDocs, getFirestore,
+  collection, doc, getDoc, getDocFromServer, getDocs, getFirestore,
   onSnapshot, serverTimestamp, updateDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js';
 
 const root = document.querySelector('#app');
 const LOCAL_EMULATOR = isLocalEmulatorHost(location.hostname);
+const localRuntime = LOCAL_EMULATOR ? await import('./local-emulator-runtime.js') : null;
 const codePattern = /^[A-Z2-7]{26}$/;
 const state = { code: null, uid: null, invitation: null, session: null, db: null, auth: null,
+  suggestedKind: suggestedQuickRegistrationKind(location.search),
   firebaseConfig: null,
   invitationRef: null, sessionRef: null, stopInvitation: null, stopSession: null, submitBusy: false, statusTimer: null,
   pendingSubmissionId: null, pendingSubmissionKey: null, fieldsGeneration: 0, quickReferences: { trades: [], units: [] },
@@ -54,6 +58,11 @@ function formatTime(seconds) {
   const total = Math.max(0, seconds);
   return `${String(Math.floor(total / 3600)).padStart(2, '0')}:${String(Math.floor(total % 3600 / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
+function validIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value ?? ''))) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
 function stopStatusPolling() {
   if (state.statusTimer !== null) clearInterval(state.statusTimer);
   state.statusTimer = null;
@@ -64,20 +73,10 @@ function browserStorage() {
 }
 
 async function localStatus() {
-  const response = await fetch('/api/status', { cache: 'no-store', signal: AbortSignal.timeout(4000) });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new Error('la respuesta del centro no es JSON');
-  }
-  const status = await response.json();
-  if (!status || typeof status.project !== 'string' || typeof status.auth !== 'boolean'
-    || typeof status.firestore !== 'boolean') {
-    throw new Error('respuesta de estado incompleta');
-  }
-  return status;
+  return localRuntime.getStatus();
 }
 
-function renderStart(message = 'Abre el enlace o pega aquí el código que te ha compartido la empresa.', preservedCode = state.code) {
+function renderStart(message = 'Abre el enlace de invitación que te compartió la empresa. Si recibiste un código, introdúcelo aquí.') {
   const modeNotice = LOCAL_EMULATOR
     ? 'Este centro utiliza Firebase Emulator local de demostración. No introduzcas datos reales.'
     : 'La conexión se realiza mediante HTTPS con Firebase. Las altas quedan pendientes hasta que las revises en Android.';
@@ -85,15 +84,16 @@ function renderStart(message = 'Abre el enlace o pega aquí el código que te ha
     <div class="eyebrow">Vinculación segura</div><h1>Registro rápido desde ordenador</h1>
     <p class="lead">Solicita acceso temporal para completar datos básicos. La empresa debe aprobar la vinculación desde Android.</p>
     <div id="status" class="status">${safe(message)}</div>
-    <form id="code-form"><div class="field"><label for="invite-code">Código de invitación</label><input id="invite-code" name="code" autocomplete="one-time-code" maxlength="26" placeholder="26 caracteres" required></div>
-      <div class="actions"><button type="submit" disabled>Continuar</button></div></form>
+    <details id="manual-code"><summary>Introducir código</summary>
+      <form id="code-form"><div class="field"><label for="invite-code">Código manual de invitación</label><input id="invite-code" name="code" autocomplete="one-time-code" maxlength="26" placeholder="Pega el código de 26 caracteres" required></div>
+        <div class="actions"><button type="submit" disabled>Continuar</button></div></form>
+    </details>
     <p class="notice">${modeNotice}</p>
   </section>`;
-  const fromUrl = location.hash.slice(1).trim().toUpperCase();
   const input = document.querySelector('#invite-code');
   input.disabled = true;
-  const candidateCode = fromUrl || String(preservedCode || '').trim().toUpperCase();
-  input.value = codePattern.test(candidateCode) ? candidateCode : '';
+  // Invitation tokens stay in memory/session recovery, never rendered into the manual code field.
+  input.value = '';
   document.querySelector('#code-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     state.code = input.value.trim().toUpperCase();
@@ -143,13 +143,13 @@ async function refreshServerStatus() {
     if (!document.querySelector('#code-form') || !box?.isConnected) return;
     const reason = error?.name === 'TimeoutError' ? 'se agotó el tiempo de espera'
       : (error?.message || error?.name || 'fallo de red');
-    showStatus(`No se pudo leer http://127.0.0.1:4173/api/status (${reason}). Esta página no se ha cerrado; comprueba que siga abierta la ventana «Centro de registro local» y que el navegador permita localhost.`, 'error');
+    showStatus(`No se pudo leer ${localRuntime.statusUrl} (${reason}). Esta página no se ha cerrado; comprueba que siga abierta la ventana «Centro de registro local» y que el navegador permita localhost.`, 'error');
     return;
   }
   // The request may finish after navigation. Do not update another screen's DOM.
   const form = document.querySelector('#code-form');
   if (!form || !box?.isConnected) return;
-  if (status.project !== 'demo-registro-rapido') return showStatus('El proyecto local no coincide con la demostración configurada.', 'error');
+  if (status.project !== localRuntime.projectId) return showStatus('El proyecto local no coincide con la demostración configurada.', 'error');
   if (status.startupError) {
     form.hidden = true;
     return showStatus(`Centro local no disponible: ${status.startupError} Revisa firebase-center.log.`, 'error');
@@ -174,22 +174,17 @@ async function connectAndClaim(expectedBrowserUid = null) {
   try {
     if (LOCAL_EMULATOR) {
       const status = await localStatus();
-      if (!status.auth || !status.firestore || status.project !== 'demo-registro-rapido') {
+      if (!status.auth || !status.firestore || status.project !== localRuntime.projectId) {
         renderStart('El emulador local no está listo. Abre «Centro de registro local» y vuelve a intentarlo.');
         return;
       }
     }
     if (!state.auth) {
-      const options = LOCAL_EMULATOR
-        ? { apiKey: 'demo-api-key', projectId: 'demo-registro-rapido', appId: '1:1234567890:web:0123456789abcdef' }
-        : await loadHostedFirebaseConfig();
+      const options = LOCAL_EMULATOR ? localRuntime.firebaseConfig : await loadHostedFirebaseConfig();
       const app = initializeApp(options, LOCAL_EMULATOR ? 'quick-registration-local' : 'quick-registration-hosted');
       state.auth = getAuth(app);
       state.db = getFirestore(app);
-      if (LOCAL_EMULATOR) {
-        connectAuthEmulator(state.auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-        connectFirestoreEmulator(state.db, '127.0.0.1', 8080);
-      }
+      if (LOCAL_EMULATOR) localRuntime.connect(state.auth, state.db);
     }
     await state.auth.authStateReady();
     const user = state.auth.currentUser ?? (await signInAnonymously(state.auth)).user;
@@ -197,7 +192,7 @@ async function connectAndClaim(expectedBrowserUid = null) {
     if (expectedBrowserUid && expectedBrowserUid !== state.uid) {
       clearSessionRecovery(browserStorage(), state.code);
       state.code = null;
-      renderStart('Este navegador ya no conserva la identidad que autorizó la sesión. Solicita un nuevo acceso desde Android.', '');
+      renderStart('Este navegador ya no conserva la identidad que autorizó la sesión. Solicita un nuevo acceso desde Android.');
       return;
     }
     state.invitationRef = doc(state.db, 'quickInvitations', state.code);
@@ -205,6 +200,8 @@ async function connectAndClaim(expectedBrowserUid = null) {
     if (!invitation.exists()) throw new Error('No se encuentra la invitación. Puede haber caducado o no ser válida.');
     state.invitation = { ...invitation.data(), id: state.code };
     if (state.invitation.status === 'READY') {
+      if (state.invitation.expiresAt?.toMillis?.() <= Date.now())
+        throw new Error('La invitación ha caducado. Pide una nueva desde Android.');
       saveSessionRecovery(browserStorage(), state.code, state.uid);
       return renderReady();
     }
@@ -217,12 +214,12 @@ async function connectAndClaim(expectedBrowserUid = null) {
       clearSessionRecovery(browserStorage(), state.code);
     }
     const message = error?.code === 'permission-denied'
-      ? 'El acceso ha caducado, se utilizó en otro navegador o no está autorizado. Pide una invitación nueva.'
+      ? 'La invitación ha caducado, ya se utilizó o dejó de estar disponible. Pide una nueva desde Android.'
       : (error?.code ? `No se pudo abrir la invitación (${error.code}). El código se ha conservado; puedes volver a intentarlo.`
-        : (error?.message || (LOCAL_EMULATOR
+      : (error?.message || (LOCAL_EMULATOR
           ? 'No se pudo abrir la invitación. Comprueba que los emuladores locales estén activos.'
           : 'No se pudo abrir la invitación. Comprueba la conexión e inténtalo de nuevo.')));
-    renderStart(message, state.code);
+    renderStart(message);
     showStatus(document.querySelector('#status')?.textContent || 'No se pudo abrir la invitación.', 'error');
   }
 }
@@ -239,11 +236,15 @@ function renderReady() {
     const button = event.currentTarget;
     button.disabled = true;
     try {
+      if (state.invitation.expiresAt?.toMillis?.() <= Date.now()) {
+        renderStart('La invitación ha caducado. Pide una nueva desde Android.');
+        return;
+      }
       await updateDoc(state.invitationRef, { status: 'CLAIMED', browserUid: state.uid, claimedAt: serverTimestamp() });
       watchInvitation();
     } catch (error) {
       button.disabled = false;
-      showStatus(error?.code === 'permission-denied' ? 'La invitación ya se utilizó o caducó. Pide un nuevo acceso desde Android.' : 'No se pudo enviar la solicitud. Comprueba la conexión e inténtalo otra vez.', 'error');
+      showStatus(error?.code === 'permission-denied' ? 'La invitación ya se utilizó, caducó o dejó de estar disponible. Pide un nuevo acceso desde Android.' : 'No se pudo enviar la solicitud. Comprueba la conexión e inténtalo otra vez.', 'error');
     }
   });
 }
@@ -300,8 +301,8 @@ function watchSession() {
 const field = (name, label, type = 'text', required = false, extra = '') =>
   `<div class="field"><label for="f-${name}">${safe(label)}${required ? ' *' : ''}</label><input id="f-${name}" name="${safe(name)}" type="${safe(type)}" ${required ? 'required' : ''} ${extra}></div>`;
 
-const classificationField = (name, label, listId, required = false, helper = 'Selecciona una opción guardada o escribe una nueva.') =>
-  `<div class="field full classification-field"><label for="f-${safe(name)}"><span class="classification-kicker">Clasificación</span><span>${safe(label)}${required ? ' *' : ''}</span></label><input id="f-${safe(name)}" name="${safe(name)}" type="text" list="${safe(listId)}" ${required ? 'required' : ''}><datalist id="${safe(listId)}">${referenceOptions(name).map((value) => `<option value="${safe(value)}"></option>`).join('')}</datalist><small>${safe(helper)}</small></div>`;
+const classificationField = (name, label, listId, required = false, helper = 'Selecciona una opción guardada o escribe una nueva.', maxLength = 120) =>
+  `<div class="field full classification-field"><label for="f-${safe(name)}"><span class="classification-kicker">Clasificación</span><span>${safe(label)}${required ? ' *' : ''}</span></label><input id="f-${safe(name)}" name="${safe(name)}" type="text" list="${safe(listId)}" maxlength="${maxLength}" ${required ? 'required' : ''}><datalist id="${safe(listId)}">${referenceOptions(name).map((value) => `<option value="${safe(value)}"></option>`).join('')}</datalist><small>${safe(helper)}</small></div>`;
 
 function referenceOptions(kind) {
   return kind === 'oficio' ? state.quickReferences.trades : kind === 'unidadMedida' ? state.quickReferences.units : [];
@@ -374,6 +375,7 @@ function renderActive(message = '') {
   document.querySelector('#kind').addEventListener('change', updateFields);
   document.querySelector('#entry-form').addEventListener('submit', submitEntry);
   document.querySelector('#close-session').addEventListener('click', closeSession);
+  document.querySelector('#kind').value = state.suggestedKind || 'employee';
   updateFields(); updateClock();
 }
 
@@ -389,16 +391,16 @@ async function updateFields() {
   if (!container) return;
   if (kind === 'employee') container.innerHTML = [
     field('nombre', 'Nombre', 'text', true, 'autocomplete="given-name" maxlength="100"'), field('apellidos', 'Apellidos', 'text', true, 'autocomplete="family-name" maxlength="100"'),
-    field('dni', 'DNI / NIE', 'text', true, 'maxlength="9"'), classificationField('oficio', 'Oficio', 'quick-trade-options', true),
+    field('dni', 'DNI / NIE', 'text', true, 'maxlength="9"'), classificationField('oficio', 'Oficio', 'quick-trade-options', true, undefined, 100),
     `<div class="field"><label for="f-jornada">Jornada *</label><select id="f-jornada" name="jornada" required><option value="COMPLETO">Completa</option><option value="PARCIAL">Parcial</option></select></div>`,
     phoneField(true), field('email', 'Correo electrónico (opcional)', 'email', false, 'maxlength="254" autocomplete="email"'),
     field('salarioBase', 'Salario base (€)', 'number', true, 'min="0" step="0.01"'), field('numeroSeguridadSocial', 'Número de Seguridad Social (opcional)', 'text', false, 'inputmode="numeric" maxlength="14" placeholder="0000 0000 0000"'),
     field('lugarResidencia', 'Lugar de residencia', 'text', true, 'maxlength="160"'), field('direccionPersonal', 'Dirección personal', 'text', true, 'maxlength="240"')
   ].join('');
-  else if (kind === 'subcontractor') container.innerHTML = [field('nombreComercial', 'Nombre comercial', 'text', true), classificationField('oficio', 'Oficio', 'quick-trade-options', true), field('personaContacto', 'Persona de contacto'), field('cifDni', 'CIF / DNI'), phoneField(false), field('email', 'Correo (opcional)', 'email', false), field('tarifaHoraPorDefecto', 'Tarifa hora (€)', 'number', false, 'min="0" step="0.01"')].join('');
-  else if (kind === 'supplier') container.innerHTML = [field('nombreEmpresa', 'Nombre de empresa', 'text', true), field('cif', 'CIF'), phoneField(false), field('email', 'Correo (opcional)', 'email'), field('personaContacto', 'Persona de contacto')].join('');
+  else if (kind === 'subcontractor') container.innerHTML = [field('nombreComercial', 'Nombre comercial', 'text', true, 'maxlength="120"'), classificationField('oficio', 'Oficio', 'quick-trade-options', true, undefined, 100), field('personaContacto', 'Persona de contacto', 'text', false, 'maxlength="120"'), field('cifDni', 'CIF / DNI', 'text', false, 'maxlength="20"'), phoneField(false), field('email', 'Correo (opcional)', 'email', false, 'maxlength="254"'), field('tarifaHoraPorDefecto', 'Tarifa hora (€)', 'number', false, 'min="0" max="1000000000" step="0.01"')].join('');
+  else if (kind === 'supplier') container.innerHTML = [field('nombreEmpresa', 'Nombre de empresa', 'text', true, 'maxlength="120"'), field('cif', 'CIF', 'text', false, 'maxlength="20"'), phoneField(false), field('email', 'Correo (opcional)', 'email', false, 'maxlength="254"'), field('personaContacto', 'Persona de contacto', 'text', false, 'maxlength="120"')].join('');
   else if (kind === 'material') {
-    container.innerHTML = `<div class="field full"><label for="f-proveedorId">Proveedor *</label><select id="f-proveedorId" name="proveedorId" required><option value="">Cargando proveedores…</option></select></div>${field('nombreMaterial', 'Material', 'text', true)}${classificationField('unidadMedida', 'Unidad de medida', 'quick-unit-options', true)}${field('precioUnitario', 'Precio unitario (€)', 'number', true, 'min="0" step="0.01"')}`;
+    container.innerHTML = `<div class="field full"><label for="f-proveedorId">Proveedor *</label><select id="f-proveedorId" name="proveedorId" required><option value="">Cargando proveedores…</option></select></div>${field('nombreMaterial', 'Material', 'text', true, 'maxlength="160"')}${classificationField('unidadMedida', 'Unidad de medida', 'quick-unit-options', true, undefined, 80)}${field('precioUnitario', 'Precio unitario (€)', 'number', true, 'min="0" max="1000000000" step="0.01"')}`;
     try {
       const refs = await getDocs(collection(state.db, `companyData/${state.invitation.companyUid}/quickSupplierReferences`));
       if (generation !== state.fieldsGeneration || !container.isConnected) return;
@@ -412,7 +414,7 @@ async function updateFields() {
       if (select) select.innerHTML = '<option value="">No se pudieron cargar proveedores</option>';
     }
   } else {
-    container.innerHTML = [field('nombre', kind === 'service' ? 'Nombre del servicio' : 'Nombre del proyecto', 'text', true), field('ubicacion', 'Ubicación', 'text', true), field('fechaInicio', 'Fecha de inicio', 'date', true), field('cliente', 'Cliente (opcional)'), field('fechaFin', 'Fecha prevista de fin (opcional)', 'date')].join('');
+    container.innerHTML = [field('nombre', kind === 'service' ? 'Nombre del servicio' : 'Nombre del proyecto', 'text', true, 'maxlength="160"'), field('ubicacion', 'Ubicación', 'text', true, 'maxlength="240"'), field('fechaInicio', 'Fecha de inicio', 'date', true), field('cliente', 'Cliente (opcional)', 'text', false, 'maxlength="120"'), field('fechaFin', 'Fecha prevista de fin (opcional)', 'date')].join('');
   }
   syncReferenceDatalist('oficio');
   syncReferenceDatalist('unidadMedida');
@@ -430,7 +432,29 @@ async function submitEntry(event) {
   for (const [key, value] of Object.entries(data)) {
     const input = form.elements.namedItem(key);
     if (input?.type === 'number' && value !== '') data[key] = Number(value);
-    else if (value === '') delete data[key];
+    else if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) delete data[key];
+      else data[key] = trimmed;
+    }
+  }
+  const requiredByKind = {
+    employee: ['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'salarioBase', 'lugarResidencia', 'direccionPersonal'],
+    subcontractor: ['nombreComercial', 'oficio'], supplier: ['nombreEmpresa'],
+    material: ['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'],
+    service: ['nombre', 'ubicacion', 'fechaInicio'], project: ['nombre', 'ubicacion', 'fechaInicio']
+  };
+  if ((requiredByKind[kind] || []).some((key) => data[key] == null || String(data[key]).trim() === ''))
+    return showStatus('Completa todos los campos obligatorios antes de enviar.', 'error');
+  const maxLengths = {
+    nombre: kind === 'employee' ? 100 : 160, apellidos: 100, nombreComercial: 120, nombreEmpresa: 120,
+    dni: 9, oficio: 100, telefono: 64, email: 254, numeroSeguridadSocial: 14,
+    lugarResidencia: 160, direccionPersonal: 240, personaContacto: 120, cifDni: 20, cif: 20,
+    nombreMaterial: 160, unidadMedida: 80, ubicacion: 240, cliente: 120, fechaInicio: 10, fechaFin: 10
+  };
+  for (const [key, max] of Object.entries(maxLengths)) {
+    if (data[key] != null && String(data[key]).length > max)
+      return showStatus(`El campo «${key}» supera el máximo de ${max} caracteres.`, 'error');
   }
   if (!String(data.telefono ?? '').trim()) {
     delete data.telefono;
@@ -446,6 +470,10 @@ async function submitEntry(event) {
     data.email = String(data.email).trim();
     if (!data.email) delete data.email;
   }
+  for (const key of ['salarioBase', 'tarifaHoraPorDefecto', 'precioUnitario']) {
+    if (key in data && (!Number.isFinite(data[key]) || data[key] < 0 || data[key] > 1_000_000_000))
+      return showStatus('Introduce un importe válido entre 0 y 1.000.000.000.', 'error');
+  }
   if (kind === 'employee') {
     if (!validEmployeeName(data.nombre) || !validEmployeeName(data.apellidos))
       return showStatus('Nombre y apellidos solo pueden contener letras, espacios, guiones o apóstrofos (máximo 100 caracteres).', 'error');
@@ -456,6 +484,12 @@ async function submitEntry(event) {
     else delete data.numeroSeguridadSocial;
     if (!Number.isFinite(data.salarioBase) || data.salarioBase < 0)
       return showStatus('Introduce un salario base válido, igual o superior a cero.', 'error');
+  }
+  if (kind === 'service' || kind === 'project') {
+    if (!validIsoDate(data.fechaInicio) || (data.fechaFin && !validIsoDate(data.fechaFin)))
+      return showStatus('Introduce fechas reales en formato AAAA-MM-DD.', 'error');
+    if (data.fechaFin && data.fechaFin < data.fechaInicio)
+      return showStatus('La fecha prevista no puede ser anterior a la fecha de inicio.', 'error');
   }
   const button = document.querySelector('#send-entry');
   state.submitBusy = true; button.disabled = true;
@@ -527,16 +561,16 @@ function renderEnd(title, message) {
   root.innerHTML = `<section class="card"><div class="eyebrow">Registro rápido</div><h1>${safe(title)}</h1><div id="status" class="status">${safe(message)}</div><p class="notice">Puedes cerrar esta pestaña. Para volver a intentarlo, solicita una nueva invitación desde Android.</p></section>`;
 }
 
-const codeFromUrl = location.hash.slice(1).trim().toUpperCase();
+const codeFromUrl = consumeInvitationToken(location, history);
 if (codePattern.test(codeFromUrl)) {
   state.code = codeFromUrl;
-  renderStart('Conectando con el acceso…', state.code);
+  renderStart('Comprobando la invitación segura…');
   connectAndClaim();
 } else {
   const savedSession = readSessionRecovery(browserStorage());
   if (savedSession) {
     state.code = savedSession.code;
-    renderStart('Comprobando si la sesión sigue activa…', state.code);
+    renderStart('Comprobando si la sesión sigue activa…');
     connectAndClaim(savedSession.browserUid);
   } else renderStart();
 }

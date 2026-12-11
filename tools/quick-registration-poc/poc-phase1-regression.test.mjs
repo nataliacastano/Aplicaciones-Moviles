@@ -25,7 +25,7 @@ function browser(uid = 'phase1-browser') {
 }
 
 before(async () => {
-  const rulesFile = process.env.QUICK_REGISTRATION_RULES || './firestore-phase1-dev.rules';
+  const rulesFile = process.env.QUICK_REGISTRATION_RULES || '../../firestore.rules';
   const rules = await readFile(new URL(rulesFile, import.meta.url), 'utf8');
   env = await initializeTestEnvironment({ projectId, firestore: {
     host: process.env.QUICK_REGISTRATION_FIRESTORE_HOST || '127.0.0.1', port: firestorePort, rules

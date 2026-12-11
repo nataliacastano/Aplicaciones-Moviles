@@ -29,7 +29,7 @@ La implementación corrige el hueco observable en código; aún requiere repetir
 
 ## Reglas y pruebas agregadas
 
-La suite original de Protocolo B no pierde ni cambia aserciones. `poc-protocol-b.test.mjs` ahora permite seleccionar el archivo de reglas mediante `QUICK_REGISTRATION_RULES`; por defecto sigue usando `firestore-protocol-b.rules`. Se añadió `poc-phase1-regression.test.mjs`, que comprueba con reglas combinadas que un propietario puede leer/listar y crear un registro sincronizado válido, que no puede acceder a otra empresa y que un navegador anónimo no puede consultar/listar/crear registros.
+La suite original de Protocolo B no pierde ni cambia aserciones. `poc-protocol-b.test.mjs` y `poc-phase1-regression.test.mjs` permiten seleccionar el archivo de reglas mediante `QUICK_REGISTRATION_RULES`; por defecto cargan `../../firestore.rules`, el candidato local que debe verificarse antes de cualquier despliegue. La copia B aislada sigue disponible para experimentos. La regresión comprueba que un propietario conserva sus permisos previos y que el navegador anónimo no puede consultar/listar/crear registros empresariales.
 
 Las pruebas B ya existentes comprueban referencias mínimas de proveedor, denegación de acceso antes de autorizar, expiración/revocación y límites. No se cambió la regla productiva. La regla combinada contiene dos `match` para `companyData/{uid}/records/{id}`; Firestore combina permisos con OR. Ambos permiten al propietario ver registros y ninguno concede acceso anónimo; la nueva regresión explícita comprueba que el navegador sigue denegado. No se ha detectado una ampliación a navegador por ese solapamiento.
 

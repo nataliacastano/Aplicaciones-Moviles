@@ -17,9 +17,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 @HiltViewModel
 class QuickRegistrationViewModel @Inject constructor(
@@ -32,23 +34,44 @@ class QuickRegistrationViewModel @Inject constructor(
     val events = mutableEvents.asSharedFlow()
     val enabled: Boolean get() = repository.enabled
     val webBaseUrl: String get() = repository.configuredWebBaseUrl
+    val authenticatedAdminEmail: String? get() = repository.authenticatedAdminEmail
 
     private var observation: Job? = null
     private var authorizedCompanyUid: String? = null
 
     fun setAuthorizedCompanyUid(uid: String?) {
         if (authorizedCompanyUid == uid) return
+        stopObserving()
         authorizedCompanyUid = uid
         mutableState.value = mutableState.value.copy(
+            phase = QuickRegistrationPhase.EMPTY,
+            invitationId = null,
+            invitationExpiresAtMillis = null,
+            sessionExpiresAtMillis = null,
+            recordCount = 0,
             pendingSubmissions = emptyList(), inboxError = null, inboxLoading = uid != null
         )
     }
 
     fun startObserving() {
         if (observation?.isActive == true) return
+        if (!enabled) {
+            mutableState.value = mutableState.value.copy(phase = QuickRegistrationPhase.DISABLED,
+                message = "El Registro rápido no está habilitado para esta variante.")
+            return
+        }
         mutableState.value = mutableState.value.copy(inboxLoading = authorizedCompanyUid != null, inboxError = null)
         observation = viewModelScope.launch {
-            launch(start = CoroutineStart.UNDISPATCHED) {
+            launch { observeSessionContinuously() }
+            launch { observeInboxContinuously() }
+        }
+    }
+
+    fun stopObserving() { observation?.cancel(); observation = null }
+
+    private suspend fun observeSessionContinuously() {
+        while (currentCoroutineContext().isActive) {
+            try {
                 repository.observe().collect { incoming ->
                     mutableState.value = incoming.copy(busy = mutableState.value.busy,
                         pendingSubmissions = mutableState.value.pendingSubmissions,
@@ -56,26 +79,39 @@ class QuickRegistrationViewModel @Inject constructor(
                         inboxLoading = mutableState.value.inboxLoading,
                         message = if (incoming.phase in listOf(QuickRegistrationPhase.ERROR, QuickRegistrationPhase.OFFLINE)) incoming.message else null)
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Throwable) {
+                mutableState.value = mutableState.value.copy(phase = if (error is FirebaseNetworkException) QuickRegistrationPhase.OFFLINE else QuickRegistrationPhase.ERROR,
+                    message = userFacingError(error))
             }
-            launch {
-                val uid = authorizedCompanyUid
-                if (uid == null) {
-                    mutableState.value = mutableState.value.copy(inboxLoading = false,
-                        inboxError = "No se pudo verificar que la empresa activa tenga una cuenta sincronizada.")
-                    return@launch
-                }
-                try { repository.observePendingSubmissions(uid).collect { records ->
-                    mutableState.value = mutableState.value.copy(pendingSubmissions = records.map { item ->
-                        item.copy(localError = mutableState.value.pendingSubmissions.firstOrNull { it.id == item.id }?.localError)
-                    }, inboxError = null, inboxLoading = false)
-                } } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (error: Throwable) { mutableState.value = mutableState.value.copy(
-                    inboxLoading = false, inboxError = userFacingError(error)) }
-            }
+            // Firestore listeners can terminate after an authorization/network error. Recreate
+            // them with a short backoff; the repository removes their registrations on cancel.
+            delay(LISTENER_RETRY_DELAY_MILLIS)
         }
     }
 
-    fun stopObserving() { observation?.cancel(); observation = null }
+    private suspend fun observeInboxContinuously() {
+        val uid = authorizedCompanyUid
+        if (uid == null) {
+            mutableState.value = mutableState.value.copy(inboxLoading = false,
+                inboxError = "No se pudo verificar que la empresa activa tenga una cuenta sincronizada.")
+            return
+        }
+        while (currentCoroutineContext().isActive) {
+            try {
+                repository.observePendingSubmissions(uid).collect { records ->
+                    mutableState.value = mutableState.value.copy(pendingSubmissions = records.map { item ->
+                        item.copy(localError = mutableState.value.pendingSubmissions.firstOrNull { it.id == item.id }?.localError)
+                    }, inboxError = null, inboxLoading = false)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Throwable) {
+                mutableState.value = mutableState.value.copy(inboxLoading = false, inboxError = userFacingError(error))
+            }
+            mutableState.value = mutableState.value.copy(inboxLoading = true)
+            delay(LISTENER_RETRY_DELAY_MILLIS)
+        }
+    }
 
     fun create(durationMinutes: Int) = runOperation("Invitación creada.") {
         repository.verifyCompanyAccess(requireNotNull(authorizedCompanyUid) { "No se pudo verificar la empresa activa." })
@@ -188,5 +224,6 @@ class QuickRegistrationViewModel @Inject constructor(
     private companion object {
         const val OPERATION_TIMEOUT_MILLIS = 15_000L
         const val CONNECTION_CHECK_TIMEOUT_MILLIS = 20_000L
+        const val LISTENER_RETRY_DELAY_MILLIS = 1_500L
     }
 }

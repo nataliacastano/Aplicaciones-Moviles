@@ -8,10 +8,27 @@
       "**/.*",
       "**/node_modules/**",
       "**/*.test.mjs",
-      "firebase-config.example.js"
+      "firebase-config.example.js",
+      "local-emulator-runtime.js"
     ],
     "predeploy": ["node tools/quick-registration-poc/verify-hosting-config.mjs"],
     "headers": [
+      {
+        "source": "/",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }]
+      },
+      {
+        "source": "/index.html",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }]
+      },
+      {
+        "source": "/app.js",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }]
+      },
+      {
+        "source": "/invitation-link.js",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache, max-age=0, must-revalidate" }]
+      },
       {
         "source": "/firebase-config.js",
         "headers": [{ "key": "Cache-Control", "value": "no-store, max-age=0" }]

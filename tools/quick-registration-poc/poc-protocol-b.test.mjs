@@ -23,6 +23,7 @@ import {
 
 const projectId = 'demo-registro-rapido';
 const firestorePort = Number(process.env.QUICK_REGISTRATION_FIRESTORE_PORT || 8080);
+const authPort = Number(process.env.QUICK_REGISTRATION_AUTH_PORT || 9099);
 const ownerUid = 'empresa-b-a';
 const otherOwnerUid = 'empresa-b-b';
 let env;
@@ -163,7 +164,7 @@ async function seedActiveSession({ inviteCode = code(), uid = ownerUid, browserU
 }
 
 before(async () => {
-  const rulesFile = process.env.QUICK_REGISTRATION_RULES || './firestore-protocol-b.rules';
+  const rulesFile = process.env.QUICK_REGISTRATION_RULES || '../../firestore.rules';
   const rules = await readFile(new URL(rulesFile, import.meta.url), 'utf8');
   env = await initializeTestEnvironment({
     projectId,
@@ -175,7 +176,7 @@ after(async () => env?.cleanup());
 
 describe('PoC protocolo B — invitación generada por Android', () => {
   it('01 Auth Emulator entrega una identidad anónima para el navegador', async () => {
-    const response = await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key', {
+    const response = await fetch(`http://127.0.0.1:${authPort}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ returnSecureToken: true }),
     });
     assert.equal(response.status, 200);
@@ -465,6 +466,41 @@ describe('PoC protocolo B — invitación generada por Android', () => {
         lugarResidencia: 'Murcia', direccionPersonal: 'Calle Mayor 1',
       },
     }));
+  });
+
+  it('27c valida los seis tipos y rechaza payloads manipulados sin alterar el contador', async () => {
+    await seedOwner();
+    const inviteCode = await seedActiveSession();
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `companyData/${ownerUid}/quickSupplierReferences/1`), { name: 'Proveedor válido' });
+    });
+    const records = [
+      ['employee', {
+        nombre: 'Ana', apellidos: 'Pérez', dni: '12345678Z', oficio: 'Peluquera', jornada: 'COMPLETO',
+        telefono: '+34600111222', telefonoRegion: 'ES', salarioBase: 1200, lugarResidencia: 'Murcia', direccionPersonal: 'Calle Mayor 1',
+      }],
+      ['subcontractor', { nombreComercial: 'Electricidad Sur', oficio: 'Electricista', telefono: '+34600111222', tarifaHoraPorDefecto: 45 }],
+      ['supplier', { nombreEmpresa: 'Suministros Murcia', email: 'ventas@example.test' }],
+      ['material', { proveedorId: '1', nombreMaterial: 'Cable', unidadMedida: 'metro', precioUnitario: 2.5 }],
+      ['service', { nombre: 'Mantenimiento semanal', ubicacion: 'Murcia', fechaInicio: '2026-12-11' }],
+      ['project', { nombre: 'Apertura peluquería', ubicacion: 'Murcia', fechaInicio: '2024-02-29', fechaFin: '2024-03-01' }],
+    ];
+    for (const [index, [kind, data]] of records.entries()) {
+      await assertSucceeds(submit(inviteCode, `valid-${index}`, { kind, data }));
+    }
+    const invalidRecords = [
+      ['employee', { ...records[0][1], direccionPersonal: 'x'.repeat(241) }],
+      ['subcontractor', { ...records[1][1], oficio: 'x'.repeat(101) }],
+      ['supplier', { nombreEmpresa: 'x'.repeat(121) }],
+      ['material', { ...records[3][1], precioUnitario: 1_000_000_001 }],
+      ['service', { ...records[4][1], fechaInicio: '2026-02-31' }],
+      ['project', { ...records[5][1], fechaFin: '2025-02-29' }],
+      ['project', { ...records[5][1], fechaFin: '2024-02-28' }],
+    ];
+    for (const [index, [kind, data]] of invalidRecords.entries()) {
+      await assertFails(submit(inviteCode, `invalid-${index}`, { kind, data }));
+    }
+    assert.equal((await getDoc(doc(owner(), `companyData/${ownerUid}/quickSessions/${inviteCode}`))).data().recordCount, 6);
   });
 
   it('28 revocación del administrador y cierre del navegador detienen escrituras', async () => {

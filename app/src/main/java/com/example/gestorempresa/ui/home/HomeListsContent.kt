@@ -36,6 +36,7 @@ import com.example.gestorempresa.domain.auth.SesionUsuario
 import com.example.gestorempresa.ui.detail.DetailScreen
 import com.example.gestorempresa.ui.detail.DetailViewModel
 import com.example.gestorempresa.ui.quickregistration.QuickRegistrationScreen
+import com.example.gestorempresa.domain.quickregistration.QuickRegistrationKind
 import com.example.gestorempresa.ui.navigation.BarraSuperior
 import com.example.gestorempresa.ui.navigation.CampanaAlertas
 import com.example.gestorempresa.ui.navigation.MenuLateral
@@ -79,6 +80,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     val state by workspace.state.collectAsStateWithLifecycle()
     val formStateHolder = rememberSaveableStateHolder()
     var destination by rememberSaveable(companyId) { mutableStateOf("home") }
+    var quickRegistrationSourceKind by rememberSaveable(companyId) { mutableStateOf<String?>(null) }
     val previousDestinations = rememberSaveable(companyId) { mutableStateListOf<String>() }
     var obligationKind by rememberSaveable(companyId) { mutableStateOf("Todos") }
     var editingEmployeeId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
@@ -133,6 +135,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
             selectedDetail = null
             destination = target
         }
+    }
+    fun openQuickRegistration(sourceKind: QuickRegistrationKind? = null) {
+        quickRegistrationSourceKind = sourceKind?.wireValue
+        navigate("quick-registration")
     }
     fun goBack() {
         if (viewingAttachmentId != null) { viewingAttachmentId = null; return }
@@ -495,7 +501,18 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             kind != null -> CatalogScreen(kind, state, workspace, { navigate("home") }, ::navigate,
                                 onSelect = { selection -> if (onOpenDetails != null) onOpenDetails(selection) else selectedDetail = selection },
                                 onEditEmployee = { employeeId -> editingEmployeeId = employeeId; editingFromDetailId = null; navigate("employee-edit") },
-                                onQuickRegistration = { navigate("quick-registration") })
+                                onQuickRegistration = {
+                                    val sourceKind = when (kind) {
+                                        CatalogKind.EMPLOYEES -> QuickRegistrationKind.EMPLOYEE
+                                        CatalogKind.SUBCONTRACTORS -> QuickRegistrationKind.SUBCONTRACTOR
+                                        CatalogKind.SUPPLIERS -> QuickRegistrationKind.SUPPLIER
+                                        CatalogKind.MATERIALS -> QuickRegistrationKind.MATERIAL
+                                        // This catalog intentionally combines services and projects;
+                                        // the web form lets the user choose either real type.
+                                        CatalogKind.PROJECTS -> null
+                                    }
+                                    openQuickRegistration(sourceKind)
+                                })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
                             destination == "movements" -> MovementsScreen(workspace, state, categoryStore,
                                 onNew = {
@@ -532,7 +549,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination in listOf("employee-new", "employee-edit", "project-new", "daily") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     HomeEntryForm(destination, workspace, state, onBack = { goBack() },
-                                        onQuickRegistration = { navigate("quick-registration") },
+                                        onQuickRegistration = { openQuickRegistration() },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
                                         storage = storage,
                                         onOpenAttachment = { viewingAttachmentId = it.id })
@@ -544,7 +561,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination in listOf("subcontractor-new", "supplier-new", "material-new", "assignment", "obligation-new", "task-new") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     ModuleRecordForm(route = destination, state = state, vm = workspace, initialSupplierId = materialSupplierId,
-                                        onQuickRegistration = { navigate("quick-registration") },
+                                        onQuickRegistration = { openQuickRegistration() },
                                         onRegisterSupplier = {
                                             materialSupplierReturnToMaterial = destination == "material-new"
                                             navigate("supplier-new")
@@ -583,9 +600,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         },
                                         onBack = { goBack() })
                                 }
-                            destination == "quick-registration" -> QuickRegistrationScreen(onBack = { goBack() }, homeDatabase = homeDatabase, companyUid = syncUid)
+                            destination == "quick-registration" -> QuickRegistrationScreen(onBack = { goBack() }, homeDatabase = homeDatabase,
+                                companyUid = syncUid, sourceKind = QuickRegistrationKind.fromWire(quickRegistrationSourceKind.orEmpty()))
                             else -> HomeScreen(stateOverride = homeSummary,
-                                onQuickRegistrationClick = { navigate("quick-registration") },
+                                onQuickRegistrationClick = { openQuickRegistration() },
                                 calendarItems = remember(state) { state.dueItems() },
                                 onEmpleadosClick = { navigate("EMPLOYEES") }, onObrasClick = { navigate("PROJECTS") },
                                 onAltaEmpleado = { navigate("employee-new") }, onNuevaObra = { navigate("project-new") },

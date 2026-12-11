@@ -1,6 +1,6 @@
-# Fase 3 — Preparación para publicar Registro rápido
+# Fase 3 — Publicación y aceptación de Registro rápido
 
-**Estado:** preparación local y pruebas aisladas completadas; publicación real bloqueada por verificaciones pendientes en Firebase Console. No se han desplegado reglas/Hosting ni modificado datos remotos.
+**Estado:** reglas de Firestore y Hosting publicados con autorización explícita el 10/12/2026. La prueba real Android → ordenador → Android sigue pendiente porque el Vivo no estaba conectado a ADB.
 
 ## Auditoría del estado previo
 
@@ -10,7 +10,7 @@
 - La web diferencia loopback (emuladores) de Hosting (Firebase real); la configuración real coincide con el proyecto y con la app Web registrada.
 - Android Release usa Firebase real y Registro rápido está habilitado por defecto con la URL oficial HTTPS. Release nunca selecciona emuladores. Debug usa el emulador únicamente si se pasa `-PfirebaseAuthEmulatorHost=...`; ya no lee ese ajuste de `local.properties`.
 - `firestore.rules` conserva los bloques publicados de perfiles, registros sincronizados y conflictos: se compararon con `C:\Users\natal\Documents\reglas-firebase-actuales.txt`. Se restauró expresamente la condición de propietario original (`request.auth.uid == uid/companyUid`), sin añadir el requisito de correo verificado a permisos preexistentes. Los permisos de Protocolo B están añadidos solo en el archivo local, con autorización verificada separada para el alta rápida. La lista de tipos de sincronización añade `shift`, `weeklyTime`, `projectBudget` y `attachment`, que ya utiliza `HomeCloudSync`; no amplía acceso a cuentas anónimas ni a otras empresas.
-- Firebase CLI no permite consultar las reglas publicadas ni los proveedores/dominios de Authentication. La usuaria facilitó la copia que confirmó como actual: `C:\Users\natal\Documents\reglas-firebase-actuales.txt` (SHA-256 `7D80A608A4728BB040FFFBAE6CB55F949CF3530180FB62F988AD8C26E8AC08C6`). Los tres bloques heredados se compararon íntegramente. Es una instantánea del momento de exportación; no se ha consultado ni modificado el estado remoto.
+- La copia de reglas exportada por la usuaria desde Firebase Console coincidió byte por byte con el respaldo original (SHA-256 `7D80A608A4728BB040FFFBAE6CB55F949CF3530180FB62F988AD8C26E8AC08C6`). Tras esa revisión, se desplegó la candidata. El plan Spark fue confirmado por la usuaria antes de publicar.
 
 ## Archivos preparados
 
@@ -20,7 +20,7 @@
 - `tools/quick-registration-poc/web/firebase-config.example.js`: plantilla sin credenciales privadas.
 - `tools/quick-registration-poc/verify-hosting-config.mjs`: impide preparar Hosting si falta configuración válida.
 - Android: `BuildConfig` recibe los campos públicos desde el cliente Android de `google-services.json`; los emuladores son opt-in solo para Debug y la tarea `verifyFirebaseVariantIsolation` verifica que Release use el proyecto real, HTTPS y ningún emulador.
-- `firestore.rules`: propuesta local combinada, todavía no desplegada.
+- `firestore.rules`: reglas combinadas desplegadas en Cloud Firestore `(default)`.
 
 La configuración Web contiene un API key de cliente, `appId`, `projectId` y `authDomain`; no debe incluir cuentas de servicio, tokens administrativos ni secretos. La seguridad depende de Authentication y Firestore Rules, no de ocultar esa configuración.
 
@@ -44,42 +44,45 @@ Las reglas bloquean lecturas/escrituras no autorizadas, pero no son un limitador
 
 La solución de Registro rápido no requiere Cloud Functions, Cloud Storage, App Hosting ni otros productos de pago. Hosting y Firestore tienen cuotas gratuitas publicadas; Firestore también cobra lecturas realizadas por reglas cuando se usa un plan con facturación, por lo que las comprobaciones de `get/exists/getAfter` deben mantenerse acotadas.
 
-## Servicios que requieren comprobación en Firebase Console
+## Estado comprobado en Firebase Console
 
-La app Web ya está registrada. Antes de publicar, revisa en Firebase Console `gestor-empresa-74d8b`:
+La app Web ya está registrada. La usuaria confirmó el plan Spark, Authentication anónima, dominio autorizado, Firestore activo y la restricción de la Browser API key. No se modificaron estos ajustes.
 
 1. En **Authentication → Método de acceso**, confirma Email/Password y habilita **Anónimo** para el navegador.
 2. En **Authentication → Configuración → Dominios autorizados**, confirma que `gestor-empresa-74d8b.web.app` está autorizado.
-3. La copia facilitada de las reglas publicadas está en `C:\Users\natal\Documents\reglas-firebase-actuales.txt` (SHA-256 arriba). La comparación de los bloques anteriores ya se hizo; consérvala como reversión. No pulses Publicar ni ejecutes aún el despliegue.
-4. Comprueba que Firestore `(default)` está activo y el proyecto sigue en Spark, sin cuenta de facturación vinculada.
-5. En **Google Cloud → APIs y servicios → Credenciales**, confirma que la clave Firebase sigue limitada a APIs Firebase; no le habilites APIs ajenas como Generative Language.
-6. No actives Storage ni Functions para este flujo.
+3. La copia original y la copia candidata están en `docs/backups/`; no se publicaron Storage ni Functions.
 
-Firebase CLI confirma ambas apps y el sitio Hosting. Sus comandos de Auth permiten importar/exportar cuentas, no leer proveedores ni dominios; no se usaron para evitar tocar usuarios. La CLI tampoco recupera las reglas activas. La usuaria confirmó que el proyecto sigue en Spark, Auth anónima está habilitada, el dominio está autorizado y Firestore `(default)` está activo. Falta que el equipo revise la restricción de la API key desde Console; no hay credenciales privadas en la web.
+Firebase CLI confirma ambas apps, el sitio Hosting y la base `(default)`. No se consultaron ni modificaron usuarios de Authentication. No hay credenciales privadas en la web.
 
 ## Validación técnica y comprobaciones pendientes
 
-Se ejecutó desde una Emulator Suite aislada, proyecto `demo-registro-rapido`, Authentication en `9099` y Firestore en `8180`:
+Se ejecutó la validación técnica desde una Emulator Suite aislada, proyecto `demo-registro-rapido`, Authentication en `9198` y Firestore en `8188`; las pruebas cargaron la candidata `firestore.rules` antes del despliegue.
 
-- Protocolo B, incluida autorización, aislamiento, expiración, revocación, límite, catálogos mínimos, reintentos y denegaciones: **43/43**.
-- Compatibilidad de perfiles/registros/conflictos heredados, incluida la conservación del permiso del propietario sin correo verificado: **8/8**.
-- Web: **29/29**, con preflight positivo usando la configuración oficial y rechazo de configuración ausente o de otra app.
-- Android: **118/118** pruebas unitarias locales pasaron en esta ejecución. `assembleDebug`, `assembleRelease`, `assembleDebugAndroidTest` y la verificación automática de aislamiento Firebase compilaron. Se intentó ejecutar el test de accesos en el Vivo, pero ADB perdió el dispositivo antes de arrancar el runner (`No connected devices`).
+- Protocolo B, incluida autorización, seis categorías, aislamiento, expiración, revocación, límite, catálogos mínimos, reintentos y denegaciones: **44/44**.
+- Compatibilidad heredada de perfiles/registros/conflictos y permisos de propietario: **8/8**. Total Firestore: **52/52**.
+- Web: **34/34** pruebas y preflight de Hosting correcto para la configuración oficial.
+- Android: **129/129** pruebas unitarias locales, 0 fallos. `assembleDebug`, `assembleRelease`, `assembleDebugAndroidTest` y `verifyFirebaseVariantIsolation` compilaron correctamente. El APK Release firmado se generó en `app/build/outputs/apk/release/app-release.apk`; su SHA-256 de certificado es `fbb8fcbc1827fee453b2c5f4efac249d0adadb3a04b24f07b95b984c614c3a39`, coincidente con la firma instalada que se había leído previamente.
+- La prueba instrumentada de accesos en el Vivo sí llegó a ejecutarse, pero falló por `No compose hierarchies found in the app` al usar el test harness Compose. No se instaló ni sustituyó el paquete principal; no se borraron datos.
 - La usuaria confirmó en Firebase Console Spark, Auth anónima, dominio autorizado y Firestore `(default)` activo. El estado remoto no se ha modificado ni se pudo volver a leer por CLI.
 
-La compilación y el emulador no prueban el flujo por Internet. La copia facilitada de reglas se comparó, pero queda pendiente la sesión real después de publicar. No se ha probado una sesión real de Internet.
+La compilación y los emuladores no prueban el flujo real. La web y las reglas ya están publicadas, pero no se ha probado una sesión real ni se importaron registros de prueba en Room. Falta el recorrido de aceptación en Vivo + navegador.
 
 ## Resultados comprobados el 10/12/2026
 
-- Suite web: **29/29** pruebas pasaron.
-- Firestore Emulator Suite aislada, proyecto `demo-registro-rapido`, Authentication en `9099` y Firestore en `8180`: **43/43** casos de Protocolo B y **8/8** regresiones de reglas heredadas pasaron (**51/51**). La nueva regresión comprueba permisos previos de propietario; los `PERMISSION_DENIED` son resultados esperados en casos negativos.
-- Android: informe local de **118** pruebas unitarias, **0** fallos. `:app:testDebugUnitTest`, `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, `:app:assembleRelease` y `:app:verifyFirebaseVariantIsolation` finalizaron correctamente. Para Robolectric, `java.io.tmpdir` se configuró solo en la sesión de Gradle bajo `C:\Users\natal\Documents\Codex\.gestor-sqlite-tmp`; sin esa ruta Windows reproduce ocho `SQLiteCantOpenDatabaseException` en pruebas que crean bases temporales. No se desactivaron pruebas ni se cambiaron migraciones.
+- Suite web: **34/34** pruebas pasaron.
+- Firestore Emulator Suite aislada, proyecto `demo-registro-rapido`, Authentication en `9198` y Firestore en `8188`, cargando el archivo local `firestore.rules`: **44/44** casos de Protocolo B y **8/8** regresiones heredadas (**52/52**). `PERMISSION_DENIED` aparece únicamente en los casos negativos esperados; no se debilitaron reglas.
+- Android: informe local de **129** pruebas unitarias, **0** fallos. Para Robolectric, `java.io.tmpdir` se configuró solo en la sesión de Gradle bajo `C:\Users\natal\Documents\Codex\.gestor-sqlite-tmp`; no se desactivaron pruebas ni se cambiaron migraciones. `:app:assembleDebug`, `:app:assembleDebugAndroidTest`, `:app:assembleRelease` y `:app:verifyFirebaseVariantIsolation` finalizaron correctamente.
 - Release por defecto se genera con `QUICK_REGISTRATION_ENABLED=true`, URL `https://gestor-empresa-74d8b.web.app`, Firebase `gestor-empresa-74d8b` y `AUTH_EMULATOR_HOST` vacío. El artefacto `app-release.apk` se firmó localmente con la misma identidad ya instalada en el Vivo. La clave permanece en `%USERPROFILE%\.android\debug.keystore`, fuera del repositorio. Es una firma de instalación privada, no una identidad apta para Google Play.
-- Lectura de firma de solo lectura: paquete `com.example.gestorempresa`, certificado `Android Debug`, SHA-256 `fbb8fcbc1827fee453b2c5f4efac249d0adadb3a04b24f07b95b984c614c3a39`. La firma del nuevo Release coincide exactamente. No se instaló nada ni se accedió a los datos privados de la app.
-- La prueba de interfaz de acceso de catálogo se añadió y `assembleDebugAndroidTest` compila. Su ejecución requiere dispositivo/emulador; este entorno no pudo arrancar el AVD por el error de aceleración `WHPX ... 0x80070005`.
+- El certificado SHA-256 del Release es `fbb8fcbc1827fee453b2c5f4efac249d0adadb3a04b24f07b95b984c614c3a39`, coincidente con la firma instalada que se había leído previamente. No se instaló el Release.
+- La prueba instrumentada del acceso de catálogos falló en el Vivo con `No compose hierarchies found in the app`; por tanto, la visibilidad en pantalla no se declara verificada en dispositivo.
 - El preflight de Hosting validó la configuración Web oficial, sin Analytics; también rechaza configuraciones ausentes o que no correspondan a esta app.
-- Firebase CLI confirmó el proyecto, las apps Android/Web y el sitio Hosting. La copia proporcionada coincide con los tres bloques heredados; su SHA-256 queda registrado arriba. La lista local de `records` amplía cuatro tipos ya utilizados por `HomeCloudSync`. La usuaria confirmó Spark, Auth anónima, dominio y Firestore activo. No se instaló la actualización, así que todavía no se ha comprobado el recorrido real conservando Room.
-- **Sin despliegues ni cambios remotos.** Los tests usan exclusivamente el proyecto de demostración. No se conectó la variante release a emuladores.
+- La copia facilitada de las reglas se comparó íntegramente con `firestore.rules`: `authProfiles` y `conflicts` conservan sus permisos y validaciones; `records` conserva esquema, propiedad, revisiones y borrado lógico, y añade `shift`, `weeklyTime`, `projectBudget` y `attachment` a la lista de tipos que ya existían. El resto de reglas son las nuevas restricciones de Registro rápido. La copia original está en `docs/backups/firestore.rules.production-before-quick-registration-2026-12-10.txt` (SHA-256 `7D80A608A4728BB040FFFBAE6CB55F949CF3530180FB62F988AD8C26E8AC08C6`).
+- Firebase CLI confirmó el único sitio `gestor-empresa-74d8b` y Firestore `(default)`. La usuaria confirmó Spark antes del despliegue.
+- `firebase.json` no configura emuladores y los comandos indicados excluyen Storage y Functions. La configuración local se separó en `web/local-emulator-runtime.js`, excluido del paquete Hosting; `app.js` solo lo importa en loopback. Las pruebas web confirman que Hosting usa el proyecto real y no consulta el centro local. `firebase-config.js` contiene la configuración pública de la aplicación Web (incluida su API key pública), no una clave privada ni credenciales administrativas.
+- Después de publicar, la página raíz, `firebase-config.js` y `app.js` respondieron HTTP 200; la configuración pública incluye el proyecto `gestor-empresa-74d8b`. `local-emulator-runtime.js` devuelve HTTP 404. El JavaScript publicado no contiene endpoints ni configuración de Emulator Suite.
+- Firestore Rules: compilación correcta y salida CLI `released rules` para `gestor-empresa-74d8b`.
+- Hosting: predeploy correcto, 9 archivos publicados y `release complete` en `https://gestor-empresa-74d8b.web.app`.
+- No se hizo commit, push ni merge. No se borraron documentos ni se instaló/desinstaló Gestipro.
 ## Firma local de Release
 
 `app/build.gradle.kts` acepta firma mediante las variables de entorno `GESTIPRO_RELEASE_STORE_FILE`, `GESTIPRO_RELEASE_STORE_PASSWORD`, `GESTIPRO_RELEASE_KEY_ALIAS` y `GESTIPRO_RELEASE_KEY_PASSWORD` de la sesión actual. Sin ninguna, Release queda unsigned; si se configura solo parte, Gradle falla. Para la actualización privada preparada ahora se usó el keystore local existente `%USERPROFILE%\.android\debug.keystore`, cuya firma coincide con la instalación del Vivo; conserva ese archivo en privado y con copia de seguridad. Esta identidad es solo para sideload interno, no para Google Play. Una clave Release nueva tendrá otra firma y exige una copia/migración de datos verificada antes de reemplazar la app. No guardes contraseñas en archivos del proyecto ni en Git.
@@ -88,17 +91,18 @@ Con las cuatro variables presentes, compila `:app:assembleRelease`; el APK firma
 
 El proyecto Spark permite Hosting y Firestore dentro de sus cuotas sin coste, pero al alcanzar el límite en Spark el servicio puede quedar desactivado hasta el siguiente ciclo, en vez de facturar el exceso. Cuotas oficiales vigentes: [Firebase Spark y reglas de facturación](https://firebase.google.com/docs/projects/billing/firebase-pricing-plans), [cuotas de Firestore](https://firebase.google.com/docs/firestore/pricing), [cuotas de Hosting](https://firebase.google.com/docs/hosting/usage-quotas-pricing?hl=es). No vincular una cuenta de facturación.
 
-## Publicación (solo cuando la autorices expresamente)
+## Despliegue realizado
 
-Sitio previsto: **https://gestor-empresa-74d8b.web.app**.
+Sitio publicado: **https://gestor-empresa-74d8b.web.app**.
 
-Desde PowerShell, en la carpeta raíz del repositorio:
+Con la autorización de la usuaria y su confirmación de Spark, se ejecutaron desde la raíz del repositorio, en este orden:
 
 ```powershell
-firebase.cmd deploy --only firestore:rules,hosting --project gestor-empresa-74d8b
+firebase.cmd deploy --only firestore:rules --project gestor-empresa-74d8b
+firebase.cmd deploy --only hosting --project gestor-empresa-74d8b
 ```
 
-Este comando publicaría las reglas de `firestore.rules` y el contenido de Hosting configurado en `firebase.json`. **No ejecutarlo antes de revisar y aprobar los cambios de reglas.** No incluye Storage ni Functions.
+Las reglas se desplegaron en `gestor-empresa-74d8b/(default)` antes que Hosting. Ambos comandos finalizaron correctamente. Después, `/`, `/firebase-config.js` y `/app.js` respondieron HTTP 200; el archivo exclusivo de emulador `/local-emulator-runtime.js` respondió HTTP 404. La configuración pública corresponde al proyecto real. No se desplegó Storage ni Functions. Spark no requiere vincular facturación para Hosting y Firestore dentro de sus cuotas; al agotarlas el servicio puede pausarse hasta el siguiente ciclo.
 
 Build de Android con Registro rápido real, después de que Hosting y reglas estén publicados (ambas opciones ya tienen esos valores por defecto; se muestran para hacer explícita la configuración):
 
@@ -112,17 +116,20 @@ Release también se puede desactivar explícitamente con `-PquickRegistrationEna
 
 ## Reversión prevista
 
-Antes de publicar, guardar/exportar desde Firebase Console una copia de la versión remota de reglas actualmente activa y conservar el release previo de Hosting. Si el flujo falla:
+La copia local de reglas anteriores se preparó en `docs/backups/firestore.rules.production-before-quick-registration-2026-12-10.txt`; el candidato desplegado también está respaldado en `docs/backups/firestore.rules.quick-registration-candidate-2026-12-10.txt`. Antes de revertir, revisar la versión activa en Firebase Console y anotar el ID de la versión de Hosting que se va a restaurar. Si el flujo falla:
 
-1. Restaurar el release anterior de Hosting en Firebase Console.
-2. Volver a desplegar la copia exacta de reglas que estaba activa antes de la publicación, verificando el proyecto `gestor-empresa-74d8b`.
-3. No desinstalar Gestipro ni borrar sus datos. Actualizar solo si la firma coincide; si no coincide, detener la prueba y preparar primero una migración/exportación verificable.
+1. Revertir Hosting desde Firebase Console, en el historial de versiones del sitio; o clonar la versión anterior guardada usando `firebase.cmd hosting:clone gestor-empresa-74d8b:gestor-empresa-74d8b@<VERSION_ANTERIOR> gestor-empresa-74d8b:gestor-empresa-74d8b:live --project=gestor-empresa-74d8b`.
+2. Copiar la regla anterior a `firestore.rules` y desplegar únicamente Firestore:
+   `Copy-Item -LiteralPath 'docs\backups\firestore.rules.production-before-quick-registration-2026-12-10.txt' -Destination 'firestore.rules' -Force`
+   `firebase.cmd deploy --only firestore:rules --project gestor-empresa-74d8b`
+3. Si después hay que reanudar el candidato local, copiar `docs\backups\firestore.rules.quick-registration-candidate-2026-12-10.txt` a `firestore.rules`. Verificar el proyecto antes de cada comando.
+4. No desinstalar Gestipro ni borrar sus datos. Actualizar solo si la firma coincide; si no coincide, detener la prueba y preparar primero una migración/exportación verificable.
 
-La reversión de reglas requiere la copia real descargada de Console; `git` solo contiene la versión local del repositorio y no prueba por sí mismo cuál está activa en Firebase.
+La copia anterior está guardada en `docs/backups/firestore.rules.production-before-quick-registration-2026-12-10.txt`, contrastada con la exportación de Firebase Console antes del despliegue. Para revertir, primero revisar el estado activo y autorizar explícitamente la reversión. `git` por sí solo no prueba qué versión está activa en Firebase.
 
 ## Prueba manual agrupada en Vivo y ordenador
 
-Tras publicar y solo con una versión Android Release firmada con la identidad compatible:
+Con Hosting y reglas publicados, y solo con una versión Android Release firmada con la identidad compatible:
 
 1. En Vivo Y31 5G, inicia sesión con la cuenta de empresa verificada, abre Registro rápido y crea una invitación de 30 minutos.
 2. En un ordenador con Internet, abre la URL HTTPS recibida, introduce el código y pulsa **Solicitar acceso**. Confirma la solicitud en Android.

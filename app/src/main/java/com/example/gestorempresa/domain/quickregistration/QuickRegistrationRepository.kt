@@ -42,6 +42,7 @@ data class QuickRegistrationState(
 interface QuickRegistrationRepository {
     val enabled: Boolean
     val configuredWebBaseUrl: String
+    val authenticatedAdminEmail: String?
     fun observe(): Flow<QuickRegistrationState>
     fun observePendingSubmissions(companyUid: String): Flow<List<QuickRegistrationSubmission>>
     suspend fun checkConnection(companyUid: String)

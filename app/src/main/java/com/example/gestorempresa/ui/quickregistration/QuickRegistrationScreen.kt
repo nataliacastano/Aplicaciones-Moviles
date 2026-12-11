@@ -1,6 +1,7 @@
 package com.example.gestorempresa.ui.quickregistration
 
 import android.content.Intent
+import android.content.ActivityNotFoundException
 import com.example.gestorempresa.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +17,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.data.local.HomeDatabase
 import com.example.gestorempresa.data.local.entities.ProveedorEntity
@@ -31,10 +35,13 @@ import com.example.gestorempresa.ui.home.InternationalPhoneField
 import com.example.gestorempresa.ui.home.SavedCatalogTextField
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 @Composable
-fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, companyUid: String?, viewModel: QuickRegistrationViewModel = hiltViewModel()) {
+fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, companyUid: String?,
+                            sourceKind: QuickRegistrationKind? = null, viewModel: QuickRegistrationViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     val snackbar = remember { SnackbarHostState() }
     val homeDao = remember(homeDatabase) { homeDatabase.homeDao() }
     val suppliers by remember(homeDao) { homeDao.suppliers() }.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -45,13 +52,26 @@ fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, comp
     val savedUnits = remember(materials) { materials.map { it.unidadMedida } }
     var reviewItem by remember { mutableStateOf<QuickRegistrationSubmission?>(null) }
     var rejectItem by remember { mutableStateOf<QuickRegistrationSubmission?>(null) }
-    DisposableEffect(viewModel, companyUid) {
+    DisposableEffect(viewModel, companyUid, lifecycleOwner) {
         viewModel.setAuthorizedCompanyUid(companyUid)
-        viewModel.startObserving()
-        onDispose { viewModel.stopObserving() }
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.startObserving()
+                Lifecycle.Event.ON_STOP -> viewModel.stopObserving()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) viewModel.startObserving()
+        onDispose {
+            lifecycle.removeObserver(observer)
+            viewModel.stopObserving()
+        }
     }
     LaunchedEffect(viewModel) { viewModel.events.collect { snackbar.showSnackbar(it) } }
     var duration by rememberSaveable { mutableIntStateOf(120) }
+    var showManualInvitationCode by rememberSaveable(state.invitationId) { mutableStateOf(false) }
     var showLimits by rememberSaveable { mutableStateOf(false) }
     var expirySnackbarShownFor by rememberSaveable { mutableStateOf<String?>(null) }
     var clock by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -59,6 +79,7 @@ fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, comp
         while (true) { clock = System.currentTimeMillis(); delay(1_000) }
     }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val displayPhase = when {
         state.phase == QuickRegistrationPhase.INVITATION_READY && state.invitationExpiresAtMillis?.let { it <= clock } == true -> QuickRegistrationPhase.EXPIRED
         state.phase == QuickRegistrationPhase.ACTIVE && state.sessionExpiresAtMillis?.let { it <= clock } == true -> QuickRegistrationPhase.EXPIRED
@@ -74,10 +95,6 @@ fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, comp
             }
         }
 
-    }
-    val link = remember(viewModel.webBaseUrl, state.invitationId) {
-        if (viewModel.webBaseUrl.isBlank() || state.invitationId == null) null
-        else "${viewModel.webBaseUrl}#${state.invitationId}"
     }
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, contentWindowInsets = WindowInsets(0)) { scaffoldPadding ->
     Column(Modifier.fillMaxSize().padding(scaffoldPadding).verticalScroll(rememberScrollState()).padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -124,11 +141,43 @@ fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, comp
                 }
                 QuickRegistrationPhase.INVITATION_READY -> {
                     StatusLine("Invitación disponible", "Caduca en ${invitationRemaining(state.invitationExpiresAtMillis, clock)}")
-                    AccessToken(state.invitationId.orEmpty(), viewModel::copiedCode)
+                    state.invitationId?.let { invitationId ->
+                        RegistrationInvitationActions(
+                            adminEmail = viewModel.authenticatedAdminEmail,
+                            onShare = {
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(
+                                        QuickRegistrationSharing.shareIntent(invitationId), "Compartir invitación"))
+                                }.onFailure { error -> scope.launch { snackbar.showSnackbar(
+                                    if (error is ActivityNotFoundException) "No hay aplicaciones disponibles para compartir la invitación."
+                                    else "No se pudo abrir el menú para compartir.") } }
+                            },
+                            onCopy = {
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                clipboard.setPrimaryClip(android.content.ClipData.newPlainText(
+                                    "Invitación de Registro rápido", QuickRegistrationSharing.invitationUrl(invitationId)))
+                                viewModel.copiedLink()
+                            },
+                            onEmail = {
+                                val email = viewModel.authenticatedAdminEmail
+                                if (email.isNullOrBlank()) {
+                                    scope.launch { snackbar.showSnackbar("La cuenta administradora autenticada no tiene un correo electrónico disponible.") }
+                                } else {
+                                    runCatching { context.startActivity(QuickRegistrationSharing.emailIntent(email, invitationId)) }
+                                        .onFailure { error -> scope.launch { snackbar.showSnackbar(
+                                            if (error is ActivityNotFoundException) "No hay una aplicación de correo compatible instalada."
+                                            else "No se pudo abrir el borrador de invitación.") } }
+                                }
+                            }
+                        )
+                        TextButton(onClick = { showManualInvitationCode = !showManualInvitationCode }, enabled = !state.busy) {
+                            Text(if (showManualInvitationCode) "Ocultar código manual" else "Tengo un código")
+                        }
+                        if (showManualInvitationCode) AccessToken(invitationId, viewModel::copiedCode)
+                    }
                     DestructiveButton(onClick = { viewModel.reject(state.invitationId.orEmpty()) }, enabled = !state.busy) { Text("Cancelar invitación") }
-                    if (link != null) ShareLinkButtons(link, viewModel::copiedLink)
-                    else Text("El enlace web aparecerá cuando se configure la dirección del centro de registro. Puedes compartir el código manual.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("El enlace contiene una invitación temporal de un solo uso. Solo la persona prevista debe abrirlo.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 QuickRegistrationPhase.REQUEST_RECEIVED -> {
                     StatusLine("Solicitud recibida", "Duración solicitada: ${durationLabel(state.durationMinutes)} · Límite: 200 registros")
@@ -383,19 +432,19 @@ private fun AccessToken(id: String, onCopied: () -> Unit) {
 }
 
 @Composable
-private fun ShareLinkButtons(link: String, onCopied: () -> Unit) {
-    val context = LocalContext.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = {
-            val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Enlace de registro", link))
-            onCopied()
-        }) { Text("Copiar enlace") }
-        OutlinedButton(onClick = {
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"; putExtra(Intent.EXTRA_TEXT, link)
-            }, "Compartir enlace"))
-        }) { Text("Compartir enlace") }
+private fun RegistrationInvitationActions(adminEmail: String?, onShare: () -> Unit, onEmail: () -> Unit, onCopy: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Button(onClick = onShare, modifier = Modifier.fillMaxWidth()) { Text("Compartir invitación") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onCopy, modifier = Modifier.weight(1f)) { Text("Copiar invitación") }
+            OutlinedButton(onClick = onEmail, modifier = Modifier.weight(1f)) {
+                Text("Enviar invitación a mi correo")
+            }
+        }
+        Text("El correo se abrirá como borrador dirigido a la cuenta administradora. Solo se enviará cuando pulses Enviar.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (adminEmail.isNullOrBlank()) Text("La cuenta no tiene un correo disponible.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
     }
 }
 

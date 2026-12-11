@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // El modelo actual registra un administrador y su propia empresa por cuenta.
+    // No concede roles ni acceso a empresas de otros usuarios.
+    match /authProfiles/{uid} {
+      function owner() { return request.auth != null && request.auth.uid == uid; }
+      function text(value, min, max) {
+        return value is string && value.size() >= min && value.size() <= max;
+      }
+      function valid() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['nombre', 'apellidos', 'empresaId', 'empresaNombre', 'sector', 'creadaEn', 'telefono', 'dni', 'cargo'])
+          && d.keys().hasOnly(['nombre', 'apellidos', 'empresaId', 'empresaNombre', 'sector', 'creadaEn', 'telefono', 'dni', 'cargo', 'direccion', 'telefonoRegion'])
+          && d.empresaId == uid
+          && text(d.nombre, 2, 60) && text(d.apellidos, 2, 100)
+          && text(d.empresaNombre, 2, 120)
+          && d.sector in ['Construcción', 'Limpieza', 'Mantenimiento', 'Reformas', 'Servicios técnicos', 'Peluquería', 'Otro']
+          && d.creadaEn is int && d.creadaEn >= 0
+          && text(d.telefono, 0, 20) && text(d.dni, 0, 10) && text(d.cargo, 0, 60)
+          && (!('direccion' in d) || text(d.direccion, 0, 240))
+          && (!('telefonoRegion' in d) || (d.telefonoRegion is string && d.telefonoRegion.matches('^[A-Z]{2}$')));
+      }
+      allow get: if owner();
+      allow create: if owner() && valid();
+      allow update: if owner() && valid()
+        && request.resource.data.empresaId == resource.data.empresaId
+        && request.resource.data.creadaEn == resource.data.creadaEn;
+      allow list, delete: if false;
+    }
+
+    // Los datos de negocio se separan por UID de Firebase (un UID = una empresa en el modelo actual).
+    // La app nunca acepta un companyUid enviado por un usuario distinto.
+    match /companyData/{companyUid}/records/{recordId} {
+      function owner() { return request.auth != null && request.auth.uid == companyUid; }
+      function validRecord() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['kind', 'identity', 'payload', 'hash', 'revision', 'deleted', 'updatedAt', 'deviceId'])
+          && d.keys().hasOnly(['kind', 'identity', 'payload', 'hash', 'revision', 'deleted', 'updatedAt', 'deviceId'])
+          && d.kind in ['employee', 'project', 'hours', 'movement', 'subcontractor', 'supplier', 'material', 'workerMeta', 'assignment', 'obligation', 'task', 'materialUse', 'zoneLocation']
+          && d.identity is string && d.identity.size() <= 1024
+          && d.payload is string && d.payload.size() <= 900000
+          && d.hash is string && ((d.deleted && d.hash == 'deleted') || (!d.deleted && d.hash.size() == 64))
+          && d.revision is int && d.revision > 0
+          && d.deleted is bool
+          && d.updatedAt == request.time
+          && d.deviceId is string && d.deviceId.size() <= 64
+          && (d.deleted == false || (d.payload == '' && d.hash == 'deleted'));
+      }
+      allow get, list: if owner();
+      allow create: if owner() && validRecord() && request.resource.data.revision == 1;
+      allow update: if owner() && validRecord()
+        && request.resource.data.kind == resource.data.kind
+        && request.resource.data.identity == resource.data.identity
+        && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if false;
+    }
+
+    // Si hay una edición simultánea, el cliente guarda la versión desplazada aquí antes de
+    // aceptar la revisión remota. Solo el administrador de la empresa puede consultar la copia.
+    match /companyData/{companyUid}/conflicts/{conflictId} {
+      function owner() { return request.auth != null && request.auth.uid == companyUid; }
+      function validConflict() {
+        let d = request.resource.data;
+        return d.keys().hasAll(['sourceRecordId', 'kind', 'identity', 'payload', 'hash', 'deviceId', 'createdAt'])
+          && d.keys().hasOnly(['sourceRecordId', 'kind', 'identity', 'payload', 'hash', 'deviceId', 'createdAt', 'resolved', 'resolvedAt'])
+          && d.sourceRecordId is string && d.sourceRecordId.size() <= 1500
+          && d.kind is string && d.identity is string
+          && d.payload is string && d.payload.size() <= 900000
+          && d.hash is string && d.hash.size() == 64
+          && d.deviceId is string && d.deviceId.size() <= 64
+          && d.createdAt is timestamp
+          && (!('resolved' in d) || d.resolved is bool)
+          && (!('resolvedAt' in d) || d.resolvedAt == request.time);
+      }
+      allow get, list: if owner();
+      allow create: if owner() && validConflict()
+        && request.resource.data.createdAt == request.time
+        && (!('resolved' in request.resource.data) || request.resource.data.resolved == false)
+        && !('resolvedAt' in request.resource.data);
+      allow update: if owner() && validConflict()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['resolved', 'resolvedAt'])
+        && request.resource.data.createdAt == resource.data.createdAt
+        && resource.data.get('resolved', false) == false
+        && request.resource.data.resolved == true
+        && request.resource.data.resolvedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

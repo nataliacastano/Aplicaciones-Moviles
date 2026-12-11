@@ -26,48 +26,72 @@ service cloud.firestore {
     function validCode(code) {
       return code is string && code.matches('^[A-Z2-7]{26}$');
     }
+    function textLength(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+    function optionalText(data, key, max) {
+      return !(key in data) || textLength(data[key], 0, max);
+    }
     function validOptionalEmail(data) {
-      return !('email' in data) || (data.email is string
+      return !('email' in data) || (textLength(data.email, 0, 254)
         && (data.email == '' || data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')));
     }
+    function validE164(value) {
+      return value is string && value.matches('^\\+[1-9][0-9]{6,14}$');
+    }
     function validOptionalPhone(data) {
-      return !('telefono' in data) || (data.telefono is string
-        && (data.telefono.matches('^\\+[1-9][0-9]{6,14}$') || data.telefono.matches('^[0-9() .-]{6,64}$'))
-        && (!('telefonoRegion' in data) || (data.telefonoRegion is string && data.telefonoRegion.matches('^[A-Z]{2}$'))));
+      return (!('telefono' in data) || data.telefono == '' || validE164(data.telefono))
+        && (!('telefonoRegion' in data) || (data.telefonoRegion is string && data.telefonoRegion.matches('^[A-Z]{2}$')));
+    }
+    function validAmount(value) {
+      return value is number && value >= 0 && value <= 1000000000;
+    }
+    function validDateText(value) {
+      return value is string && value.matches('^(?:[0-9]{4}-(?:01|03|05|07|08|10|12)-(?:0[1-9]|[12][0-9]|3[01])|[0-9]{4}-(?:04|06|09|11)-(?:0[1-9]|[12][0-9]|30)|[0-9]{4}-02-(?:0[1-9]|1[0-9]|2[0-8])|(?:[0-9]{2}(?:0[48]|[2468][048]|[13579][26])|(?:00|0[48]|[2468][048]|[13579][26])00)-02-29)$');
     }
     function validEntryData(kind, data, uid) {
       return (kind == 'employee'
           && data.keys().hasAll(['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'salarioBase', 'lugarResidencia', 'direccionPersonal'])
           && data.keys().hasOnly(['nombre', 'apellidos', 'dni', 'oficio', 'jornada', 'telefono', 'telefonoRegion', 'email', 'salarioBase', 'numeroSeguridadSocial', 'lugarResidencia', 'direccionPersonal'])
-          && data.nombre is string && data.apellidos is string && data.dni is string && data.oficio is string
-          && data.jornada in ['COMPLETO', 'PARCIAL'] && data.telefono is string
-          && (data.telefono.matches('^\\+[1-9][0-9]{6,14}$') || data.telefono.matches('^[0-9() .-]{6,64}$'))
+          && textLength(data.nombre, 1, 100) && data.nombre.matches("^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{0,99}$")
+          && textLength(data.apellidos, 1, 100) && data.apellidos.matches("^[\\p{L}\\p{M}][\\p{L}\\p{M} .'-]{0,99}$")
+          && data.dni is string && data.dni.matches('^[0-9XYZ][0-9]{7}[A-Za-z]$')
+          && textLength(data.oficio, 1, 100)
+          && data.jornada in ['COMPLETO', 'PARCIAL']
+          && validE164(data.telefono)
           && (!('telefonoRegion' in data) || (data.telefonoRegion is string && data.telefonoRegion.matches('^[A-Z]{2}$')))
           && validOptionalEmail(data)
-          && data.salarioBase is number && data.salarioBase >= 0
+          && validAmount(data.salarioBase)
           && (!('numeroSeguridadSocial' in data) || (data.numeroSeguridadSocial is string
             && (data.numeroSeguridadSocial == '' || data.numeroSeguridadSocial.matches('^[0-9]{12}$'))))
-          && data.lugarResidencia is string && data.direccionPersonal is string)
+          && textLength(data.lugarResidencia, 1, 160) && textLength(data.direccionPersonal, 1, 240))
         || (kind == 'subcontractor'
           && data.keys().hasAll(['nombreComercial', 'oficio'])
           && data.keys().hasOnly(['nombreComercial', 'oficio', 'personaContacto', 'cifDni', 'telefono', 'telefonoRegion', 'email', 'tarifaHoraPorDefecto'])
           && validOptionalPhone(data) && validOptionalEmail(data)
-          && data.nombreComercial is string && data.oficio is string)
+          && textLength(data.nombreComercial, 1, 120) && textLength(data.oficio, 1, 100)
+          && optionalText(data, 'personaContacto', 120) && optionalText(data, 'cifDni', 20)
+          && (!('tarifaHoraPorDefecto' in data) || validAmount(data.tarifaHoraPorDefecto)))
         || (kind == 'supplier'
           && data.keys().hasAll(['nombreEmpresa'])
           && data.keys().hasOnly(['nombreEmpresa', 'cif', 'telefono', 'telefonoRegion', 'email', 'personaContacto'])
           && validOptionalPhone(data) && validOptionalEmail(data)
-          && data.nombreEmpresa is string)
+          && textLength(data.nombreEmpresa, 1, 120)
+          && optionalText(data, 'cif', 20) && optionalText(data, 'personaContacto', 120))
         || (kind == 'material'
           && data.keys().hasAll(['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'])
           && data.keys().hasOnly(['proveedorId', 'nombreMaterial', 'unidadMedida', 'precioUnitario'])
-          && data.proveedorId is string && data.nombreMaterial is string && data.unidadMedida is string
-          && data.precioUnitario is number && data.precioUnitario >= 0
+          && data.proveedorId is string && data.proveedorId.matches('^[A-Za-z0-9_-]{1,120}$')
+          && textLength(data.nombreMaterial, 1, 160) && textLength(data.unidadMedida, 1, 80)
+          && validAmount(data.precioUnitario)
           && exists(/databases/$(database)/documents/companyData/$(uid)/quickSupplierReferences/$(data.proveedorId)))
         || ((kind == 'service' || kind == 'project')
           && data.keys().hasAll(['nombre', 'ubicacion', 'fechaInicio'])
           && data.keys().hasOnly(['nombre', 'ubicacion', 'fechaInicio', 'cliente', 'fechaFin'])
-          && data.nombre is string && data.ubicacion is string && data.fechaInicio is string);
+          && textLength(data.nombre, 1, 160) && textLength(data.ubicacion, 1, 240)
+          && validDateText(data.fechaInicio)
+          && optionalText(data, 'cliente', 120)
+          && (!('fechaFin' in data) || data.fechaFin == '' || (validDateText(data.fechaFin) && data.fechaFin >= data.fechaInicio)));
     }
 
 

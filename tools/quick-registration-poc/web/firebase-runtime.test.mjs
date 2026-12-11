@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   HOSTED_FIREBASE_APP_ID,
   HOSTED_FIREBASE_PROJECT_ID,
@@ -13,6 +14,17 @@ test('only loopback hostnames select the local emulator mode', () => {
   assert.equal(isLocalEmulatorHost('127.0.0.1'), true);
   assert.equal(isLocalEmulatorHost('localhost'), true);
   assert.equal(isLocalEmulatorHost('gestor-empresa-74d8b.web.app'), false);
+});
+
+test('Firebase Hosting excludes the local emulator configuration from published assets', async () => {
+  const firebase = JSON.parse(await readFile(new URL('../../../firebase.json', import.meta.url), 'utf8'));
+  assert.ok(firebase.hosting.ignore.includes('local-emulator-runtime.js'));
+  const hostedApp = await readFile(new URL('./app.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(hostedApp, /demo-registro-rapido|127\.0\.0\.1|10\.0\.2\.2|connectAuthEmulator|connectFirestoreEmulator/);
+  const localRuntime = await readFile(new URL('./local-emulator-runtime.js', import.meta.url), 'utf8');
+  assert.match(localRuntime, /demo-registro-rapido/);
+  assert.match(localRuntime, /connectAuthEmulator/);
+  assert.match(localRuntime, /connectFirestoreEmulator/);
 });
 
 test('hosted mode rejects missing or mismatched Firebase config', () => {

@@ -40,6 +40,8 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
         get() = BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()
     override val configuredWebBaseUrl: String
         get() = if (enabled) BuildConfig.QUICK_REGISTRATION_WEB_BASE_URL else ""
+    override val authenticatedAdminEmail: String?
+        get() = auth.currentUser?.email?.trim()?.takeIf(String::isNotEmpty)
 
     private val auth: FirebaseAuth
         get() {
@@ -106,6 +108,7 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
                     if (inviteError != null) {
                         logFirestoreFailure("invitation listener", inviteError)
                         trySend(QuickRegistrationState(phase = inviteError.phase(), invitationId = inviteId, message = inviteError.userMessage()))
+                        close(inviteError)
                     } else {
                         latestInvite = invite
                         publish(invite?.metadata?.isFromCache == true)
@@ -117,6 +120,7 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
                         logFirestoreFailure("session listener", sessionError)
                         if (sessionError.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                             trySend(QuickRegistrationState(phase = sessionError.phase(), invitationId = inviteId, message = sessionError.userMessage()))
+                            close(sessionError)
                         }
                     } else {
                         latestSession = session
@@ -130,6 +134,7 @@ class FirebaseQuickRegistrationRepository @Inject constructor(
                 if (error != null) {
                     logFirestoreFailure("active invitation listener", error)
                     trySend(QuickRegistrationState(phase = error.phase(), message = error.userMessage()))
+                    close(error)
                     return@addSnapshotListener
                 }
                 if (lock?.metadata?.isFromCache == true) {

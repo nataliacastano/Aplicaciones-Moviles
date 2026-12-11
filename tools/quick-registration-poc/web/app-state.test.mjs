@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { clearSessionRecovery, readSessionRecovery, saveSessionRecovery, SESSION_RECOVERY_KEY } from './session-recovery.js';
+import { consumeInvitationToken } from './invitation-link.js';
 
 const source = await readFile(new URL('./app.js', import.meta.url), 'utf8');
 
@@ -26,6 +27,16 @@ test('screen transitions stop the startup health poll after invitation or sessio
   }
 });
 
+test('web prioritizes invitation links and keeps manual code entry collapsed', () => {
+  const start = functionSource('renderStart', 'loadHostedFirebaseConfig');
+  assert.match(start, /<details id="manual-code"><summary>Introducir código<\/summary>/);
+  assert.match(start, /Abre el enlace de invitación que te compartió la empresa/);
+  assert.match(start, /Código manual de invitación/);
+  assert.match(source, /consumeInvitationToken\(location, history\)/);
+  assert.match(source, /if \(codePattern\.test\(codeFromUrl\)\)[\s\S]*?Comprobando la invitación segura/);
+  assert.equal(consumeInvitationToken({ hash: '#ABCDEFGHIJKLMNOPQRSTUVWXYZ', pathname: '/', search: '' }, { replaceState() {} }), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+});
+
 test('late health responses cannot touch the linked-session DOM or masquerade as network failures', () => {
   const body = functionSource('refreshServerStatus', 'connectAndClaim');
   const request = body.indexOf('status = await localStatus();');
@@ -47,6 +58,14 @@ test('new invitations and already-authorized invitations follow their separate s
   assert.match(claim, /state\.invitation\.status === 'READY'[\s\S]*?return renderReady\(\)/);
   assert.match(claim, /watchInvitation\(\);/);
   assert.match(invitationWatcher, /status === 'AUTHORIZED'[\s\S]*?watchSession\(\);/);
+});
+
+test('Android category links preselect a validated type while leaving the selector editable', () => {
+  const active = functionSource('renderActive', 'updateFields');
+  assert.match(source, /suggestedKind: suggestedQuickRegistrationKind\(location\.search\)/);
+  assert.match(active, /document\.querySelector\('#kind'\)\.value = state\.suggestedKind \|\| 'employee';/);
+  assert.ok(active.indexOf("document.querySelector('#kind').value =") < active.indexOf('updateFields();'));
+  assert.match(active, /document\.querySelector\('#kind'\)\.addEventListener\('change', updateFields\);/);
 });
 
 test('late supplier responses cannot mutate fields after the user changes category or screen', () => {
@@ -90,6 +109,17 @@ test('employee web form keeps email and social security optional and uses shared
   assert.match(submit, /data\.telefono = phone\.e164/);
 });
 
+test('all six entry forms trim text and enforce required fields, lengths, finite amounts and real dates', () => {
+  const fields = functionSource('updateFields', 'submitEntry');
+  const submit = functionSource('submitEntry', 'closeSession');
+  for (const name of ['nombreComercial', 'nombreEmpresa', 'nombreMaterial', 'ubicacion']) assert.match(fields, new RegExp(`field\\('${name}'[\\s\\S]{0,100}maxlength=`));
+  assert.match(submit, /for \(const \[key, value\] of Object\.entries\(data\)\)[\s\S]*?const trimmed = value\.trim\(\);/);
+  assert.match(submit, /requiredByKind/);
+  assert.match(submit, /Number\.isFinite\(data\[key\]\)/);
+  assert.match(submit, /validIsoDate\(data\.fechaInicio\)/);
+  assert.match(submit, /data\.fechaFin < data\.fechaInicio/);
+});
+
 test('real web classifications offer authorized reusable options and allow new values', () => {
   const fields = functionSource('updateFields', 'submitEntry');
   const referenceStart = source.indexOf('function watchQuickReferences()');
@@ -97,8 +127,8 @@ test('real web classifications offer authorized reusable options and allow new v
   assert.notEqual(referenceStart, -1);
   assert.notEqual(referenceEnd, -1);
   const references = source.slice(referenceStart, referenceEnd);
-  assert.match(fields, /classificationField\('oficio', 'Oficio', 'quick-trade-options', true\)/);
-  assert.match(fields, /classificationField\('unidadMedida', 'Unidad de medida', 'quick-unit-options', true\)/);
+  assert.match(fields, /classificationField\('oficio', 'Oficio', 'quick-trade-options', true, undefined, 100\)/);
+  assert.match(fields, /classificationField\('unidadMedida', 'Unidad de medida', 'quick-unit-options', true, undefined, 80\)/);
   assert.match(fields, /kind === 'service' \|\| kind === 'project'/);
   assert.match(fields, /typeField\?\.classList\.toggle\('classification-field', hasWorkType\)/);
   assert.match(fields, /quickSupplierReferences/);
@@ -165,7 +195,8 @@ test('hosted web connects directly to the configured Firebase project and never 
   const start = functionSource('renderStart', 'refreshServerStatus');
   assert.match(connect, /if \(LOCAL_EMULATOR\)\s*\{\s*const status = await localStatus\(\);[\s\S]*?\}\s*if \(!state\.auth\)/);
   assert.match(connect, /: await loadHostedFirebaseConfig\(\)/);
-  assert.match(connect, /if \(LOCAL_EMULATOR\)\s*\{\s*connectAuthEmulator[\s\S]*?connectFirestoreEmulator[\s\S]*?\}/);
+  assert.match(connect, /if \(LOCAL_EMULATOR\) localRuntime\.connect\(state\.auth, state\.db\)/);
+  assert.doesNotMatch(source, /connectAuthEmulator|connectFirestoreEmulator|127\.0\.0\.1|10\.0\.2\.2|demo-registro-rapido/);
   assert.match(start, /prepareHostedStart\(document\.querySelector\('#code-form'\)\)/);
   assert.match(source, /function refreshServerStatus\(\)\s*\{\s*if \(!LOCAL_EMULATOR\) return;/);
   assert.match(source, /validateHostedFirebaseConfig\(module\.default \?\? module\.firebaseConfig\)/);
