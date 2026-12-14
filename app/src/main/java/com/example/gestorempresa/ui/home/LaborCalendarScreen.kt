@@ -114,7 +114,7 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
         }
         val weekly = state.weeklyTimes.filter { entry ->
             if (entry.scheduleKind == "HABITUAL") entry.workerKind == workerKindFilter && (workerFilter == null || entry.workerId == workerFilter)
-            else projectFilter == null || entry.projectId == projectFilter
+            else projectFilter == null || entry.projectId == 0L || entry.projectId == projectFilter
         }
         val weeklyInstances = generateSequence(range.first) { if (it < range.second) it.plusDays(1) else null }
             .flatMap { day -> weekly.filter { it.dayOfWeek == day.dayOfWeek.value }.map { day to it }.asSequence() }.toList()
@@ -122,7 +122,9 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
         if (weeklyInstances.isEmpty()) item { Text("No hay horario habitual o de apertura configurado en este periodo.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(weeklyInstances, key = { (day, entry) -> "weekly-${entry.id}-$day" }) { (day, entry) ->
             val isOpening = entry.scheduleKind == "APERTURA"
-            val heading = if (isOpening) state.projects.firstOrNull { it.id == entry.projectId }?.titulo ?: "Establecimiento" else state.workerName(entry.workerKind, entry.workerId)
+            val heading = if (isOpening) {
+                if (entry.projectId == 0L) "Toda la empresa" else state.projects.firstOrNull { it.id == entry.projectId }?.titulo ?: "Establecimiento no disponible"
+            } else state.workerName(entry.workerKind, entry.workerId)
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -162,6 +164,11 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
     val saving by vm.saving.collectAsState()
     val workers = if (workerKind == "EMPLEADO") state.employees.filter { it.activo }.map { it.id to "${it.nombre} ${it.apellidos}" }
         else state.subcontractors.filter { it.activo }.map { it.id to it.nombreComercial }
+    val availableProjects = state.projects.filter { it.estado != "FINALIZADO" }
+    val projectOptions = (availableProjects + state.projects.firstOrNull { it.id == projectId && it.estado == "FINALIZADO" }
+        .let { listOfNotNull(it) }).distinctBy { it.id }.map { project ->
+        project.id to (if (project.estado == "FINALIZADO") "${project.titulo} · finalizado" else project.titulo)
+    }
     val sameDay = startDate == endDate
     val repeatDays = if (sameDay) emptySet() else selectedDays
     val candidate = if (workerId != null && projectId != null && startDate <= endDate) HomeShift(id = existing?.id ?: 0, workerKind = workerKind, workerId = workerId!!,
@@ -179,7 +186,15 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
                 else if (workers.isEmpty()) Text("No hay trabajadores activos de este tipo. Da de alta uno antes de planificar el turno.", color = MaterialTheme.colorScheme.error)
                 ChoiceField("Tipo de trabajador", workerKind, listOf("EMPLEADO", "SUBCONTRATADO"), !saving) { workerKind = it; workerId = null }
                 SelectionField("Trabajador *", workerId, workers, !saving) { workerId = it }
-                SelectionField("Servicio/proyecto *", projectId, state.projects.filter { it.estado != "FINALIZADO" }.map { it.id to it.titulo }, !saving) { projectId = it }
+                SelectionField("Servicio/proyecto *", projectId, projectOptions, !saving) { projectId = it }
+                if (projectOptions.isEmpty()) Text(
+                    "Este turno concreto necesita estar vinculado a un servicio o proyecto. Para guardar el horario habitual de una persona sin proyecto, usa «Configurar horario habitual o de apertura».",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                else if (projectId != null && state.projects.none { it.id == projectId }) Text(
+                    "El servicio o proyecto vinculado ya no está disponible. Selecciona otro antes de guardar.",
+                    color = MaterialTheme.colorScheme.error
+                )
                 DateField("Desde", startDate, { startDate = it; if (endDate < it) endDate = it }, required = true, enabled = !saving, showErrors = attempted)
                 DateField("Hasta (igual a Desde para una fecha puntual)", endDate, { endDate = it }, required = true, enabled = !saving, showErrors = attempted)
                 if (!sameDay) {
@@ -207,7 +222,8 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
                 attempted = true
                 error = when {
                     workerId == null || workers.none { it.first == workerId } -> "Selecciona un trabajador activo."
-                    projectId == null || state.projects.none { it.id == projectId && it.estado != "FINALIZADO" } -> "Selecciona un servicio o proyecto activo."
+                    projectId == null && projectOptions.isEmpty() -> "No hay servicios o proyectos disponibles. Configura un horario habitual sin vincularlo a un proyecto."
+                    projectId == null || projectOptions.none { it.first == projectId } -> "Selecciona un servicio o proyecto disponible."
                     dateError(startDate, true) != null || dateError(endDate, true) != null || endDate < startDate -> "Revisa el periodo del turno."
                     !sameDay && selectedDays.isEmpty() -> "Selecciona al menos un día recurrente."
                     timeRangeError != null -> timeRangeError
@@ -232,6 +248,12 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
     val saving by vm.saving.collectAsState()
     val workers = if (workerKind == "EMPLEADO") state.employees.filter { it.activo }.map { it.id to "${it.nombre} ${it.apellidos}" }
         else state.subcontractors.filter { it.activo }.map { it.id to it.nombreComercial }
+    val availableProjects = state.projects.filter { it.estado != "FINALIZADO" }
+    val projectOptions = listOf(0L to "Toda la empresa") +
+        (availableProjects + state.projects.firstOrNull { it.id == projectId && it.estado == "FINALIZADO" }.let { listOfNotNull(it) })
+            .distinctBy { it.id }.map { project ->
+                project.id to (if (project.estado == "FINALIZADO") "${project.titulo} · finalizado" else project.titulo)
+            }
     val start = parseTime(startTime)
     val end = parseTime(endTime)
     val timeError = when {
@@ -241,7 +263,7 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
     }
     val conflicts = state.weeklyTimes.filter { entry ->
         entry.id != existing?.id && entry.scheduleKind == scheduleKind &&
-            (if (scheduleKind == "HABITUAL") entry.workerKind == workerKind && entry.workerId == workerId else entry.projectId == projectId)
+            (if (scheduleKind == "HABITUAL") entry.workerKind == workerKind && entry.workerId == workerId else entry.projectId == (projectId ?: 0L))
     }.filter { entry -> selectedDays.any { day ->
         val previousDay = if (day == 1) 7 else day - 1
         val nextDay = if (day == 7) 1 else day + 1
@@ -260,8 +282,17 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
             if (scheduleKind == "HABITUAL") {
                 ChoiceField("Tipo de trabajador", workerKind, listOf("EMPLEADO", "SUBCONTRATADO"), !saving) { workerKind = it; workerId = null }
                 SelectionField("Trabajador *", workerId, workers, !saving) { workerId = it }
-            } else SelectionField("Servicio/establecimiento *", projectId,
-                state.projects.filter { it.estado != "FINALIZADO" }.map { it.id to it.titulo }, !saving) { projectId = it }
+                Text("Horario habitual: días y horas previstos para trabajar. No necesita asociarse a un servicio o proyecto.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                SelectionField("Ámbito del horario", projectId ?: 0L, projectOptions, !saving) { projectId = it.takeIf { selected -> selected != 0L } }
+                Text("Horario de apertura: cuándo está abierta la empresa o el establecimiento. Puedes aplicarlo a toda la empresa o elegir un servicio/local.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (projectId != null && projectOptions.none { it.first == projectId }) Text(
+                    "El servicio o establecimiento vinculado ya no está disponible. Elige otro o selecciona «Toda la empresa».",
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
             Text("Puedes marcar varios días; añade otro tramo para dividir la jornada o registrar descansos.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             weekdays.forEach { (day, label) ->
@@ -285,15 +316,17 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
                 selectedDays.isEmpty() -> "Selecciona al menos un día."
                 timeError != null -> timeError
                 scheduleKind == "HABITUAL" && (workerId == null || workers.none { it.first == workerId }) -> "Selecciona un trabajador activo."
-                scheduleKind == "APERTURA" && (projectId == null || state.projects.none { it.id == projectId && it.estado != "FINALIZADO" }) -> "Selecciona un servicio o establecimiento activo."
+                scheduleKind == "APERTURA" && projectId != null && projectOptions.none { it.first == projectId } -> "Elige un ámbito de apertura disponible."
                 else -> null
             }
-            if (error == null) vm.save({ selectedDays.sorted().forEach { day ->
-                val value = HomeWeeklyTime(id = existing?.id ?: 0, scheduleKind = scheduleKind, workerKind = if (scheduleKind == "HABITUAL") workerKind else "",
-                    workerId = if (scheduleKind == "HABITUAL") workerId!! else 0L, projectId = if (scheduleKind == "APERTURA") projectId!! else 0L,
-                    dayOfWeek = day, startTime = startTime, endTime = endTime)
-                if (existing == null) addWeeklyTime(value) else updateWeeklyTime(value)
-            } }, onDismiss)
+            if (error == null) {
+                val value = HomeWeeklyTime(id = existing?.id ?: 0, scheduleKind = scheduleKind,
+                    workerKind = if (scheduleKind == "HABITUAL") workerKind else "",
+                    workerId = if (scheduleKind == "HABITUAL") workerId!! else 0L,
+                    projectId = if (scheduleKind == "APERTURA") projectId ?: 0L else 0L,
+                    dayOfWeek = selectedDays.minOrNull() ?: 1, startTime = startTime, endTime = endTime)
+                vm.save({ saveWeeklyTimeDays(existing?.id, value, selectedDays.toList()) }, onDismiss)
+            }
         }) { Text(if (saving) "Guardando…" else if (existing == null) "Guardar horario" else "Guardar cambios") }
     }, dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancelar") } })
 }

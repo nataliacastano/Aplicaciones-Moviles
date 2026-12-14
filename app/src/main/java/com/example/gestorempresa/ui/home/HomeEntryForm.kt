@@ -80,6 +80,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
     onQuickRegistration: () -> Unit = {},
     editingEmployee: EmpleadoEntity? = null, storage: AttachmentStorage? = null, onOpenAttachment: (HomeAttachment) -> Unit = {}) {
     key(kind, editingEmployee?.id) {
+        val employeeEditBase = remember(editingEmployee?.id) { editingEmployee }
+        var pendingEmployeeEdit by remember { mutableStateOf<EmpleadoEntity?>(null) }
         var title by rememberSaveable { mutableStateOf(editingEmployee?.nombre.orEmpty()) }
         var surname by rememberSaveable { mutableStateOf(editingEmployee?.apellidos.orEmpty()) }
         var trade by rememberSaveable { mutableStateOf(editingEmployee?.oficio.orEmpty()) }
@@ -135,7 +137,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         val scrollState = rememberScrollState()
         val saving by vm.saving.collectAsStateWithLifecycle()
         val saveError by vm.saveError.collectAsStateWithLifecycle()
-        LaunchedEffect(kind) { vm.saveError.value = null }
+        val saveConflict by vm.saveConflict.collectAsStateWithLifecycle()
+        LaunchedEffect(kind) { vm.saveError.value = null; vm.clearSaveConflict() }
         val titleText = when (kind) {
             "employee-new" -> "Alta de empleado"
             "employee-edit" -> "Editar empleado"
@@ -169,8 +172,28 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             if (editingEmployee == null) resetEntryDraft()
             onBack()
         }
+        fun saveEmployeeEdit(value: EmpleadoEntity, overwrite: Boolean) {
+            pendingEmployeeEdit = value
+            vm.save({
+                val employeeId = if (employeeEditBase == null) addEmployee(value) else {
+                    updateEmployeeFromEdit(employeeEditBase, value, overwrite)
+                    employeeEditBase.id
+                }
+                pendingDocuments.forEach { item ->
+                    val uriText = item[0]
+                    val fileName = item[1]
+                    val uri = Uri.parse(uriText)
+                    val stored = requireNotNull(storage).importUri(uri, "empleado")
+                    addAttachment(HomeAttachment(ownerKind = "EMPLEADO", ownerId = employeeId, type = "DOCUMENTO",
+                        category = "LABORAL", name = fileName, description = item[2],
+                        path = stored.path, mimeType = item[3], createdAt = LocalDate.now().toString()))
+                    runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                }
+            }, ::finishBasicEntry)
+        }
         BackHandler { if (!saving) leaveForm() }
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(scrollState).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().imePadding().verticalScroll(scrollState).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton(onClick = { if (!saving) leaveForm() }, enabled = !saving) { Text("Volver") }
                 if (BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED) IconButton(onClick = onQuickRegistration, enabled = !saving) {
@@ -269,7 +292,14 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                     EntryField("Horas trabajadas *", amount, { amount = it }, !saving)
                     EntryField("Coste por hora en euros (0 si no se conoce)", rate, { rate = it }, !saving)
             }
-            (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (saveConflict != null) {
+                Text("Hay cambios simultáneos en: ${saveConflict!!.joinToString()}. Si eliges sobrescribir, se guardarán los demás cambios remotos y solo se reemplazarán estos campos.",
+                    color = MaterialTheme.colorScheme.error)
+                TextButton(enabled = !saving && pendingEmployeeEdit != null, onClick = {
+                    pendingEmployeeEdit?.let { saveEmployeeEdit(it, overwrite = true) }
+                }) { Text("Sobrescribir esos campos") }
+                TextButton(enabled = !saving, onClick = { vm.clearSaveConflict(); onBack() }) { Text("Cancelar y volver") }
+            } else (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(enabled = !saving && !state.loading && state.error == null,
                 onClick = {
                     error = null
@@ -298,19 +328,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                                     lugarResidencia = residence.trim(), direccionPersonal = address.trim(), fotoUrl = editingEmployee?.fotoUrl,
                                     activo = editingEmployee?.activo ?: true, numeroSeguridadSocial = socialSecurity)
                                 if (editingEmployee != null && value == editingEmployee && pendingDocuments.isEmpty()) onBack()
-                                else vm.save({
-                                        val employeeId = if (editingEmployee == null) addEmployee(value) else { updateEmployee(value); editingEmployee.id.toLong() }
-                                        pendingDocuments.forEach { item ->
-                                            val uriText = item[0]
-                                            val fileName = item[1]
-                                            val uri = Uri.parse(uriText)
-                                            val stored = requireNotNull(storage).importUri(uri, "empleado")
-                                            addAttachment(HomeAttachment(ownerKind = "EMPLEADO", ownerId = employeeId, type = "DOCUMENTO",
-                                                category = "LABORAL", name = fileName, description = item[2],
-                                                path = stored.path, mimeType = item[3], createdAt = LocalDate.now().toString()))
-                                            runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                                        }
-                                    }, ::finishBasicEntry)
+                                else saveEmployeeEdit(value, overwrite = false)
                             }
                         }
                         "project-new" -> {
@@ -344,6 +362,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                     Text("${hours.fecha} · ${employee?.nombre.orEmpty()} · ${project?.titulo.orEmpty()} · ${hours.horasTrabajadas} h")
                 }
             }
+        }
         }
     }
 }

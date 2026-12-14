@@ -172,9 +172,11 @@ fun MovementFormScreen(
     val scope = rememberCoroutineScope()
     val saving by vm.saving.collectAsStateWithLifecycle()
     val saveError by vm.saveError.collectAsStateWithLifecycle()
+    val saveConflict by vm.saveConflict.collectAsStateWithLifecycle()
     val savedExpenseCategories by categoryStore.categories(false).collectAsStateWithLifecycle()
     val savedIncomeCategories by categoryStore.categories(true).collectAsStateWithLifecycle()
     val formKey = editing?.id ?: -1L
+    val movementEditBase = remember(formKey) { editing }
 
     var income by rememberSaveable(formKey) { mutableStateOf(editing?.income ?: initialIncome ?: false) }
     var amount by rememberSaveable(formKey) { mutableStateOf(editing?.amountCents?.let { BigDecimal.valueOf(it).movePointLeft(2).toPlainString().replace('.', ',') }.orEmpty()) }
@@ -196,7 +198,7 @@ fun MovementFormScreen(
     var choosingProject by remember { mutableStateOf(false) }
     var choosingCategory by remember { mutableStateOf(false) }
     val pending = pendingRaw.map(PendingReceipt::from)
-    LaunchedEffect(formKey) { vm.saveError.value = null }
+    LaunchedEffect(formKey) { vm.saveError.value = null; vm.clearSaveConflict() }
 
     val categories = remember(income, state.movements, savedExpenseCategories, savedIncomeCategories) {
         availableMovementCategories(income, state.movements, if (income) savedIncomeCategories else savedExpenseCategories)
@@ -256,7 +258,7 @@ fun MovementFormScreen(
     val dateValid = validDate(date)
     val categoryError = if (selectedCategory == null) "Elige una categoría." else null
 
-    fun submit() {
+    fun submit(overwriteConflicts: Boolean = false) {
         attempted = true
         formError = null
         vm.saveError.value = null
@@ -298,7 +300,8 @@ fun MovementFormScreen(
                     imported += HomeAttachment(ownerKind = "MOVIMIENTO", ownerId = 0, type = if (item.isImage) "FOTO" else "DOCUMENTO",
                         category = "FACTURA", name = item.name, path = path, mimeType = item.mime, createdAt = LocalDate.now().toString())
                 }
-                val (id, unusedFiles) = saveMovementWithReceipts(movement, imported, removed)
+                val (id, unusedFiles) = saveMovementWithReceipts(movement, imported, removed,
+                    base = movementEditBase, overwriteConflicts = overwriteConflicts)
                 unusedFiles.forEach { storage.delete(it) }
                 id
             } catch (e: Exception) {
@@ -397,7 +400,12 @@ fun MovementFormScreen(
                 Text("Adjuntar justificante")
             }
 
-            (formError ?: saveError)?.let {
+            if (saveConflict != null) {
+                Text("Hay cambios simultáneos en: ${saveConflict!!.joinToString()}. Si eliges sobrescribir, se guardarán los demás cambios remotos y solo se reemplazarán estos campos.",
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                TextButton(enabled = !saving, onClick = { submit(overwriteConflicts = true) }) { Text("Sobrescribir esos campos") }
+                TextButton(enabled = !saving, onClick = ::leave) { Text("Cancelar y volver") }
+            } else (formError ?: saveError)?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             Button(onClick = ::submit, enabled = !saving && !state.loading, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {

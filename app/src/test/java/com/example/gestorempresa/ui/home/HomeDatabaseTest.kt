@@ -18,6 +18,45 @@ import org.json.JSONObject
 @Config(sdk = [28])
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
 class HomeDatabaseTest {
+    @Test fun migratesSchemaThirteenToFourteenWithoutLosingExistingBusinessRecords() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val companyId = 900024L
+        val databaseName = "home_empresa_$companyId.db"
+        val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/13.json")!!
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        context.getDatabasePath(databaseName).parentFile?.mkdirs()
+        context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { old ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) {
+                val table = tables.getJSONObject(i)
+                old.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) old.execSQL(setup.getString(i))
+            old.execSQL("INSERT INTO empleados (id,nombre,apellidos,dni,telefono,email,oficio,tipoEmpleado,salarioBase,lugarResidencia,direccionPersonal,fotoUrl,activo,numeroSeguridadSocial) VALUES (710,'Migrado','Empleado','','','','Pintora','COMPLETO',18.5,'Murcia','Calle prueba',NULL,1,'')")
+            old.execSQL("INSERT INTO unidades_trabajo (id,titulo,tipo,clienteNombre,direccionUbicacion,latitud,longitud,estado,fechaInicio,fechaFin) VALUES (720,'Migrado proyecto','PROYECTO','','Murcia',NULL,NULL,'ACTIVO','2026-12-01',NULL)")
+            old.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date,category,periodType,periodStart,periodEnd,notes) VALUES (730,720,'Ingreso de prueba',25000,1,'2026-12-02','VENTAS','OPERACION',NULL,NULL,'conservar')")
+            old.execSQL("INSERT INTO registros_horas (id,unidadTrabajoId,empleadoId,subcontratadoId,fecha,horasTrabajadas,costeHoraAplicado) VALUES (740,720,710,NULL,'2026-12-02',7.5,18.5)")
+            old.execSQL("INSERT INTO proveedores (id,nombreEmpresa,cif,telefono,email,personaContacto) VALUES (750,'Proveedor migrado','','','','')")
+            old.execSQL("INSERT INTO materiales (id,proveedorId,nombreMaterial,unidadMedida,precioUnitario) VALUES (760,750,'Material migrado','kg',3.25)")
+            old.execSQL("INSERT INTO home_project_budgets (projectId,amountCents,notes) VALUES (720,88000,'presupuesto')")
+            old.execSQL("INSERT INTO quick_registration_imports (submissionId,category,localRecordId,importedAtMillis) VALUES ('submission-migration-test','SERVICES',720,1000)")
+            old.version = 13
+        }
+
+        val dao = HomeDatabase.forCompany(context, companyId).homeDao()
+        assertEquals("Migrado Empleado", dao.employees().first().single().let { "${it.nombre} ${it.apellidos}" })
+        assertEquals("Migrado proyecto", dao.projects().first().single().titulo)
+        assertEquals("Ingreso de prueba", dao.movements().first().single().concept)
+        assertEquals(25000L, dao.movements().first().single().amountCents)
+        assertEquals(7.5, dao.hours().first().single().horasTrabajadas, 0.001)
+        assertEquals("Proveedor migrado", dao.suppliers().first().single().nombreEmpresa)
+        assertEquals("Material migrado", dao.materials().first().single().nombreMaterial)
+        assertEquals(88000L, dao.projectBudgets().first().single().amountCents)
+        assertEquals("submission-migration-test", dao.quickImport("submission-migration-test")?.submissionId)
+        assertTrue(dao.pendingSyncDeletions().isEmpty())
+    }
+
     @Test fun migratesVersionOneWithoutLosingEmployees() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/1.json")!!.bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
@@ -84,6 +123,65 @@ class HomeDatabaseTest {
         assertTrue(second.assignments().first().isEmpty())
         first.unassign("EMPLEADO", employeeId, projectId)
         assertTrue(first.assignments().first().isEmpty())
+    }
+
+    @Test fun editingWeeklyScheduleForSeveralDaysPreservesEverySelectedDay() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = HomeDatabase.forCompany(context, 900025).homeDao()
+        val id = dao.addWeeklyTime(HomeWeeklyTime(
+            scheduleKind = "HABITUAL", workerKind = "EMPLEADO", workerId = 25,
+            dayOfWeek = 1, startTime = "09:00", endTime = "17:00"
+        ))
+        val original = requireNotNull(dao.weeklyTimeOnce(id))
+
+        dao.saveWeeklyTimeDays(id, original, listOf(1, 2))
+
+        val saved = dao.weeklyTimes().first()
+        assertEquals(setOf(1, 2), saved.map { it.dayOfWeek }.toSet())
+        assertEquals(2, saved.size)
+        assertEquals(2, saved.map { it.id }.distinct().size)
+    }
+
+    @Test fun savesCompanyWideOpeningHoursWithoutAServiceOrProject() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = HomeDatabase.forCompany(context, 900026).homeDao()
+        val template = HomeWeeklyTime(scheduleKind = "APERTURA", dayOfWeek = 1,
+            startTime = "08:00", endTime = "20:00")
+
+        dao.saveWeeklyTimeDays(null, template, listOf(1, 2))
+
+        val saved = dao.weeklyTimes().first()
+        assertEquals(setOf(1, 2), saved.map { it.dayOfWeek }.toSet())
+        assertTrue(saved.all { it.scheduleKind == "APERTURA" && it.projectId == 0L })
+    }
+
+    @Test fun explicitLocalDeleteIsQueuedDurablyButCloudAppliedRemovalIsNotQueuedAgain() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val userDeleteDao = HomeDatabase.forCompany(context, 900021).homeDao()
+        val id = userDeleteDao.addEmployee(EmpleadoEntity(
+            nombre = "Baja", apellidos = "Intencional", dni = "", telefono = "", email = "",
+            oficio = "Limpieza", tipoEmpleado = "COMPLETO", salarioBase = 0.0,
+            lugarResidencia = "", direccionPersonal = "", fotoUrl = "/local/private-photo.jpg"
+        ))
+
+        userDeleteDao.deleteEmployeeAndHistory(id)
+        userDeleteDao.deleteEmployeeAndHistory(id)
+
+        val deletion = userDeleteDao.pendingSyncDeletions().single()
+        assertEquals("employee", deletion.kind)
+        assertEquals(id.toString(), deletion.identity)
+        assertTrue(deletion.payload.contains("Intencional"))
+        assertFalse(deletion.payload.contains("private-photo.jpg"))
+        assertTrue(userDeleteDao.employees().first().none { it.id == id })
+
+        val cloudAppliedDao = HomeDatabase.forCompany(context, 900022).homeDao()
+        val cloudId = cloudAppliedDao.addEmployee(EmpleadoEntity(
+            nombre = "Eliminado", apellidos = "En nube", dni = "", telefono = "", email = "",
+            oficio = "Limpieza", tipoEmpleado = "COMPLETO", salarioBase = 0.0,
+            lugarResidencia = "", direccionPersonal = ""
+        ))
+        cloudAppliedDao.removeSyncedEmployee(cloudId)
+        assertTrue(cloudAppliedDao.pendingSyncDeletions().isEmpty())
     }
 
     @Test fun createsGloballyDistinctIdsForRecordsAddedOnDifferentDevices() = runBlocking {

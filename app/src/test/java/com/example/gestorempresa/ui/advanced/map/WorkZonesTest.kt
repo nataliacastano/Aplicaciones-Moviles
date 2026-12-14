@@ -44,4 +44,17 @@ class WorkZonesTest {
         assertTrue(dao.zoneLocations().first().isEmpty())
         assertTrue(dao.workerMeta().first().isEmpty())
     }
+
+    @Test fun equivalentZoneNamesReuseTheExistingZoneAndItsLocation() = runBlocking {
+        val dao = HomeDatabase.forCompany(context, 910031).homeDao()
+        val id = dao.addEmployee(EmpleadoEntity(nombre = "Ana", apellidos = "Ruiz", dni = "", telefono = "", email = "", oficio = "Limpieza",
+            tipoEmpleado = "COMPLETO", salarioBase = 0.0, lugarResidencia = "Murcia", direccionPersonal = ""))
+        dao.saveWorkZone(HomeWorkerMeta("EMPLEADO", id, "Murcia centro"), HomeZoneLocation("EMPLEADO", id, "Murcia centro", "Gran Vía", 37.99, -1.13))
+        dao.saveWorkZone(HomeWorkerMeta("EMPLEADO", id, " murcía   CENTRO "), null)
+
+        val saved = dao.workerZonesOnce("EMPLEADO", id)
+        assertEquals(1, saved.size)
+        assertEquals("Murcia centro", saved.single().workZone)
+        assertEquals("Gran Vía", dao.zoneLocationOnce("EMPLEADO", id, "Murcia centro")?.address)
+    }
 }
