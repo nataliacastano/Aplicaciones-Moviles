@@ -125,6 +125,24 @@ class HomeDatabaseTest {
         assertTrue(first.assignments().first().isEmpty())
     }
 
+    @Test fun employeeEditConflictDoesNotInsertPendingDocumentRows() = runBlocking {
+        val dao = HomeDatabase.forCompany(ApplicationProvider.getApplicationContext(), 900027).homeDao()
+        val id = dao.addEmployee(EmpleadoEntity(nombre = "Ana", apellidos = "Base", dni = "", telefono = "", email = "",
+            oficio = "Limpieza", tipoEmpleado = "COMPLETO", salarioBase = 0.0, lugarResidencia = "", direccionPersonal = ""))
+        val base = requireNotNull(dao.employeeOnce(id))
+        dao.updateEmployee(base.copy(nombre = "Cambio en otro dispositivo"))
+
+        try {
+            dao.updateEmployeeWithAttachments(base, base.copy(nombre = "Edición antigua"), overwrite = false,
+                attachments = listOf(HomeAttachment(ownerKind = "EMPLEADO", ownerId = id, type = "DOCUMENTO", category = "CONTRATO",
+                    name = "contrato.pdf", path = "/private/contrato.pdf", mimeType = "application/pdf", createdAt = "2026-12-14")))
+            fail("Se esperaba conflicto de edición")
+        } catch (_: ConcurrentRecordEditException) { }
+
+        assertEquals("Cambio en otro dispositivo", dao.employeeOnce(id)?.nombre)
+        assertTrue(dao.attachments().first().isEmpty())
+    }
+
     @Test fun editingWeeklyScheduleForSeveralDaysPreservesEverySelectedDay() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val dao = HomeDatabase.forCompany(context, 900025).homeDao()

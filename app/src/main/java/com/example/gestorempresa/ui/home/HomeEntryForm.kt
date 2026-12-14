@@ -6,8 +6,6 @@ import com.example.gestorempresa.BuildConfig
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -33,8 +31,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.data.local.HomeMovement
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.media.AttachmentStorage
-import com.example.gestorempresa.data.media.PdfCheck
-import com.example.gestorempresa.data.media.checkDocument
 import com.example.gestorempresa.data.local.entities.*
 import com.example.gestorempresa.domain.employee.EmployeeOptionalFields
 import com.example.gestorempresa.domain.phone.InternationalPhones
@@ -43,6 +39,12 @@ import com.example.gestorempresa.ui.advanced.forms.SeparatorTransformation
 import com.example.gestorempresa.ui.advanced.forms.digitOnlyFieldValue
 import com.example.gestorempresa.ui.advanced.forms.parseDate
 import com.example.gestorempresa.ui.advanced.map.AddressAutocompleteField
+import com.example.gestorempresa.ui.advanced.documents.DocumentScanDialog
+import com.example.gestorempresa.ui.advanced.documents.PendingPdfDocumentsEditor
+import com.example.gestorempresa.ui.advanced.documents.rememberPendingPdfs
+import com.example.gestorempresa.ui.advanced.documents.rememberPendingScannedDocuments
+import com.example.gestorempresa.ui.advanced.documents.releasePendingPdfs
+import com.example.gestorempresa.ui.advanced.documents.categoriesFor
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
@@ -50,7 +52,6 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 internal fun positiveNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
     ?.takeIf { it.isFinite() && it > 0 && it <= 1_000_000_000 }
@@ -118,22 +119,11 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         val phoneBringIntoView = remember { BringIntoViewRequester() }
         val coroutineScope = rememberCoroutineScope()
         val context = LocalContext.current
-        var pendingDocuments by rememberSaveable { mutableStateOf(emptyList<List<String>>()) }
-        var pendingDocumentName by rememberSaveable { mutableStateOf("") }
-        val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) {
-                coroutineScope.launch {
-                    when (val check = checkDocument(context, uri)) {
-                        is PdfCheck.Invalid -> error = check.reason
-                        is PdfCheck.Valid -> if (pendingDocuments.none { it[0] == uri.toString() }) {
-                            try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
-                            pendingDocuments = pendingDocuments + listOf(listOf(uri.toString(), check.fileName, pendingDocumentName.trim(), check.mimeType))
-                            pendingDocumentName = ""
-                        } else error = "Ese archivo ya está en la lista."
-                    }
-                }
-            }
-        }
+        val pendingPdfsState = rememberPendingPdfs()
+        var pendingPdfs by pendingPdfsState
+        val pendingScansState = rememberPendingScannedDocuments()
+        var pendingScans by pendingScansState
+        var scanningLaborDocument by rememberSaveable(editingEmployee?.id) { mutableStateOf(false) }
         val scrollState = rememberScrollState()
         val saving by vm.saving.collectAsStateWithLifecycle()
         val saveError by vm.saveError.collectAsStateWithLifecycle()
@@ -146,11 +136,10 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             else -> "Parte diario"
         }
         fun resetEntryDraft() {
-            pendingDocuments.forEach { item ->
-                runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(item[0]), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            }
-            pendingDocuments = emptyList()
-            pendingDocumentName = ""
+            releasePendingPdfs(context, pendingPdfs)
+            pendingPdfs = emptyList()
+            pendingScans.forEach { storage?.deletePendingFile(it.path) }
+            pendingScans = emptyList()
             title = ""; surname = ""; trade = ""; type = if (kind == "project-new") "SERVICIO" else "COMPLETO"
             dni = ""; socialSecurity = ""; ssnField = TextFieldValue("")
             residence = ""; address = ""; salary = ""; email = ""
@@ -161,6 +150,10 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             employeeId = null; error = null; attemptedSave = false; vm.saveError.value = null
         }
         fun leaveForm() {
+            releasePendingPdfs(context, pendingPdfs)
+            pendingPdfs = emptyList()
+            pendingScans.forEach { storage?.deletePendingFile(it.path) }
+            pendingScans = emptyList()
             if (editingEmployee != null) {
                 onBack()
                 return
@@ -175,21 +168,37 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         fun saveEmployeeEdit(value: EmpleadoEntity, overwrite: Boolean) {
             pendingEmployeeEdit = value
             vm.save({
-                val employeeId = if (employeeEditBase == null) addEmployee(value) else {
-                    updateEmployeeFromEdit(employeeEditBase, value, overwrite)
-                    employeeEditBase.id
+                val copiedPaths = mutableListOf<String>()
+                try {
+                    val prepared = buildList {
+                        pendingPdfs.forEach { doc ->
+                            val stored = requireNotNull(storage).importUri(Uri.parse(doc.uri), "empleado")
+                            copiedPaths += stored.path
+                            add(HomeAttachment(ownerKind = "EMPLEADO", ownerId = 0, type = "DOCUMENTO", category = doc.category,
+                                name = doc.fileName, description = doc.title, path = stored.path, mimeType = doc.mimeType,
+                                createdAt = LocalDate.now().toString(), expiresAt = doc.expiresAt))
+                        }
+                        pendingScans.forEach { doc ->
+                            val stored = requireNotNull(storage).importPendingFile(doc.path, "empleado", "application/pdf")
+                            copiedPaths += stored.path
+                            add(HomeAttachment(ownerKind = "EMPLEADO", ownerId = 0, type = "DOCUMENTO", category = doc.category,
+                                name = doc.name, description = doc.description, path = stored.path, mimeType = "application/pdf",
+                                createdAt = LocalDate.now().toString(), expiresAt = doc.expiresAt))
+                        }
+                    }
+                    if (employeeEditBase == null) addEmployeeWithAttachments(value, prepared)
+                    else updateEmployeeWithAttachments(employeeEditBase, value, overwrite, prepared)
+                } catch (e: Exception) {
+                    copiedPaths.forEach { path -> runCatching { requireNotNull(storage).delete(path) } }
+                    throw e
                 }
-                pendingDocuments.forEach { item ->
-                    val uriText = item[0]
-                    val fileName = item[1]
-                    val uri = Uri.parse(uriText)
-                    val stored = requireNotNull(storage).importUri(uri, "empleado")
-                    addAttachment(HomeAttachment(ownerKind = "EMPLEADO", ownerId = employeeId, type = "DOCUMENTO",
-                        category = "LABORAL", name = fileName, description = item[2],
-                        path = stored.path, mimeType = item[3], createdAt = LocalDate.now().toString()))
-                    runCatching { context.contentResolver.releasePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                }
-            }, ::finishBasicEntry)
+            }) {
+                releasePendingPdfs(context, pendingPdfs)
+                pendingPdfs = emptyList()
+                pendingScans.forEach { storage?.deletePendingFile(it.path) }
+                pendingScans = emptyList()
+                finishBasicEntry()
+            }
         }
         BackHandler { if (!saving) leaveForm() }
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
@@ -241,22 +250,26 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 AddressAutocompleteField(address, { address = it }, { suggestion -> address = suggestion.fullAddress },
                     label = "Dirección personal *", enabled = !saving)
                 Text("Documentación laboral", style = MaterialTheme.typography.titleMedium)
-                Text("Adjunta PDF, DOC, DOCX, XLS o XLSX. Las imágenes se gestionan desde Fotografías.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                EntryField("Descripción del documento (opcional)", pendingDocumentName, { pendingDocumentName = it }, !saving)
-                OutlinedButton(enabled = !saving && storage != null, onClick = { documentPicker.launch(arrayOf("application/pdf", "application/msword",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel",
-                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream")) }) { Text("Seleccionar documento") }
-                pendingDocuments.forEach { item ->
-                    val uri = item[0]
-                    val name = item[1]
+                Text("Añade contratos, certificados u otros documentos con cámara, galería o PDF. Se guardarán en este dispositivo y asociados al empleado.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(enabled = !saving && storage != null, onClick = { scanningLaborDocument = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Hacer foto o elegir páginas")
+                }
+                PendingPdfDocumentsEditor(pendingPdfs, { pendingPdfs = it }, enabled = !saving && storage != null, categories = categoriesFor("EMPLEADO"))
+                pendingScans.forEachIndexed { index, doc ->
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text("$name${item[2].takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()}", Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(doc.name, style = MaterialTheme.typography.bodyMedium)
+                            Text("${com.example.gestorempresa.ui.advanced.documents.categoryLabel(doc.category)} · PDF${doc.expiresAt?.let { " · Caduca: $it" }.orEmpty()}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         TextButton(enabled = !saving, onClick = {
-                            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                            pendingDocuments = pendingDocuments.filterNot { it[0] == uri }
+                            storage?.deletePendingFile(doc.path)
+                            pendingScans = pendingScans.filterIndexed { i, _ -> i != index }
                         }) { Text("Quitar") }
                     }
                 }
+                if (storage == null) Text("No se pudo preparar el almacenamiento privado de documentos.", color = MaterialTheme.colorScheme.error)
             } else if (kind == "project-new") {
                 ClassificationSurface("Clasificación · tipo") {
                     ChoiceField("Tipo", type, listOf("SERVICIO", "PROYECTO"), !saving) { type = it }
@@ -327,7 +340,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                                     telefono = requireNotNull(InternationalPhones.toE164(phone, phoneRegion)), email = email.trim(), oficio = trade.trim(), tipoEmpleado = type, salarioBase = salaryValue,
                                     lugarResidencia = residence.trim(), direccionPersonal = address.trim(), fotoUrl = editingEmployee?.fotoUrl,
                                     activo = editingEmployee?.activo ?: true, numeroSeguridadSocial = socialSecurity)
-                                if (editingEmployee != null && value == editingEmployee && pendingDocuments.isEmpty()) onBack()
+                                if (editingEmployee != null && value == editingEmployee && pendingPdfs.isEmpty() && pendingScans.isEmpty()) onBack()
                                 else saveEmployeeEdit(value, overwrite = false)
                             }
                         }
@@ -364,6 +377,11 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             }
         }
         }
+        if (scanningLaborDocument && storage != null) DocumentScanDialog(
+            ownerKind = "EMPLEADO", ownerId = editingEmployee?.id ?: 0L, storage = storage, workspace = vm,
+            onDocumentCaptured = { captured -> pendingScans = pendingScans + captured },
+            onDismiss = { scanningLaborDocument = false }
+        )
     }
 }
 
