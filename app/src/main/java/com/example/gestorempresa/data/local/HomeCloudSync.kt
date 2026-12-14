@@ -22,6 +22,7 @@ import java.util.UUID
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -29,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -43,7 +45,7 @@ import kotlinx.serialization.json.Json
  * una caída de red nunca bloquea los formularios; al reconectar, el flujo local vuelve a intentarlo.
  * Los documentos se versionan por registro, no como una copia completa de la base de datos.
  */
-enum class HomeSyncStatus { CONNECTING, SYNCED, PENDING }
+enum class HomeSyncStatus { CONNECTING, SYNCED, PENDING, ERROR }
 
 data class HomeSyncConflict(
     val id: String,
@@ -68,6 +70,39 @@ internal fun quickCatalogDocumentId(canonicalName: String): String {
         }
     }
 }
+
+internal data class QuickSupplierReferencePlan(
+    val upserts: Map<String, String>,
+    val staleIds: Set<String>
+)
+
+internal fun hasUnsyncedRecordChanges(localHashes: Map<String, String>, baselineHashes: Map<String, String>, tombstoneHash: String): Boolean =
+    localHashes.any { (key, hash) -> baselineHashes[key] != hash } ||
+        baselineHashes.any { (key, hash) -> key !in localHashes && hash != tombstoneHash }
+
+internal fun syncConflictDocumentId(recordKey: String, remoteRevision: Long, localHash: String): String =
+    MessageDigest.getInstance("SHA-256").digest("$recordKey|$remoteRevision|$localHash".toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+
+internal fun changedSinceRoomSnapshot(snapshotHash: String?, currentHash: String?): Boolean = snapshotHash != currentHash
+
+/** Plans deterministic, minimal supplier references without touching supplier records in Room. */
+internal fun quickSupplierReferencePlan(
+    existingNames: Map<String, String?>,
+    localNamesById: Map<String, String>
+): QuickSupplierReferencePlan {
+    val desired = localNamesById.mapNotNull { (id, name) ->
+        val safeName = name.trim().take(120)
+        if (id.isBlank() || safeName.isBlank()) null else id to safeName
+    }.toMap()
+    val changed = desired.filter { (id, name) -> existingNames[id] != name }
+    val stale = existingNames.keys - desired.keys
+    return QuickSupplierReferencePlan(upserts = changed, staleIds = stale)
+}
+
+/** Release uses Firebase real; local Debug sync is allowed only when its emulator was opted in. */
+internal fun shouldSyncQuickReferences(isDebug: Boolean, emulatorHost: String): Boolean =
+    !isDebug || emulatorHost.isNotBlank()
 
 class HomeCloudSync(context: Context, private val localCompanyId: Long, private val companyUid: String) {
     private val appContext = context.applicationContext
@@ -114,11 +149,17 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             callbackFlow {
                 val registration = records.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                     if (error != null) {
-                        mutableStatus.value = HomeSyncStatus.PENDING
+                        launch {
+                            mutableStatus.value = failureStatus(database)
+                        }
                         Log.w(TAG, "No se pudo observar la sincronización remota; se reintentará al recuperar conexión", error)
                     } else if (snapshot != null && !snapshot.metadata.isFromCache) {
                         mutableStatus.value = HomeSyncStatus.CONNECTING
                         trySend(snapshot.documents.mapNotNull(::readRemote).associateBy { it.documentId })
+                    } else if (snapshot != null) {
+                        launch {
+                            if (hasPendingLocalChanges(database)) mutableStatus.value = HomeSyncStatus.PENDING
+                        }
                     }
                 }
                 awaitClose { registration.remove() }
@@ -146,12 +187,11 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         try {
             combine(localChanges, remoteCache.filterNotNull()) { _, remote -> remote }.debounce(350).collect { remote ->
                 try {
-                    synchronize(database, remote)
-                    mutableStatus.value = HomeSyncStatus.SYNCED
+                    mutableStatus.value = if (synchronize(database, remote)) HomeSyncStatus.SYNCED else HomeSyncStatus.PENDING
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    mutableStatus.value = HomeSyncStatus.PENDING
+                    mutableStatus.value = failureStatus(database)
                     // Room conserva los datos y la escucha de Firestore vuelve a emitir al reconectar.
                     Log.w(TAG, "La sincronización quedó pendiente; se reintentará", error)
                 }
@@ -192,17 +232,17 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
     /** Publishes only supplier ids and display names used by the quick-registration dropdown. */
     private suspend fun syncQuickSupplierReferences(dao: HomeDao) {
         val collection = firestore.collection("companyData").document(companyUid).collection("quickSupplierReferences")
-        val suppliers = dao.suppliers().first().filter { it.nombreEmpresa.isNotBlank() }.associateBy { it.id.toString() }
-        val existing = collection.get().awaitTask().documents.associateBy { it.id }
-        val changes = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
-        suppliers.forEach { (id, supplier) ->
-            if (existing[id]?.getString("name") != supplier.nombreEmpresa) {
-                changes += collection.document(id) to mapOf("name" to supplier.nombreEmpresa.take(120))
-            }
-        }
-        changes.chunked(400).forEach { chunk ->
+        val suppliers = dao.suppliers().first().associate { it.id.toString() to it.nombreEmpresa }
+        val existing = collection.get().awaitTask().documents.associate { it.id to it.getString("name") }
+        val plan = quickSupplierReferencePlan(existing, suppliers)
+        plan.upserts.entries.toList().chunked(400).forEach { chunk ->
             val batch = firestore.batch()
-            chunk.forEach { (reference, value) -> batch.set(reference, value) }
+            chunk.forEach { (id, name) -> batch.set(collection.document(id), mapOf("name" to name)) }
+            batch.commit().awaitTask()
+        }
+        plan.staleIds.toList().chunked(400).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { id -> batch.delete(collection.document(id)) }
             batch.commit().awaitTask()
         }
     }
@@ -236,81 +276,106 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         }
     }
 
-    private suspend fun synchronize(database: HomeDatabase, remote: Map<String, RemoteRecord>) = mutex.withLock {
+    private suspend fun synchronize(database: HomeDatabase, remote: Map<String, RemoteRecord>): Boolean = mutex.withLock {
         val dao = database.homeDao()
         val authenticatedUid = FirebaseAuth.getInstance(firestore.app).currentUser?.uid
         check(authenticatedUid == companyUid) { "La sesión no corresponde a esta empresa" }
         if (ATTACHMENT_CLOUD_SYNC_ENABLED) uploadPendingAttachments(dao)
         val local = loadLocal(dao).associateBy { it.documentId }
         val baselines = readBaselines().toMutableMap()
+        val originalBaselines = baselines.toMap()
+        val deletionIntents = dao.pendingSyncDeletions().associateBy { it.documentId }
         val import = mutableListOf<RemoteRecord>()
         val remove = mutableListOf<LocalRecord>()
-        val keys = (remote.keys + local.keys + baselines.keys).toSet()
+        val acknowledgeDeletions = mutableSetOf<String>()
+        var lostCompareAndSet = false
+        val keys = (remote.keys + local.keys + baselines.keys + deletionIntents.keys).toSet()
 
         for (key in keys) {
             val cloud = remote[key]
             val device = local[key]
             val baseline = baselines[key]
+            val deletion = deletionIntents[key]
+            val decision = planHomeSync(HomeSyncDecisionInput(
+                localHash = device?.hash,
+                remoteHash = cloud?.hash,
+                baselineHash = baseline?.hash,
+                remoteExists = cloud != null,
+                remoteDeleted = cloud?.deleted == true,
+                explicitLocalDeletion = deletion != null
+            ))
             if (!ATTACHMENT_CLOUD_SYNC_ENABLED && cloud?.kind == "attachment") {
                 // No importar ni cambiar el estado local mientras el equipo mantenga desactivado Storage.
                 baselines.remove(key)
                 continue
             }
             when {
-                cloud == null && device != null -> {
+                cloud == null && device != null && decision == HomeSyncAction.UPLOAD_LOCAL -> {
                     // Nunca estuvo en nube, o la última modificación local debe publicarse.
                     val written = writeIfRevision(device, expectedRevision = 0L)
                     if (written != null) {
                         baselines[key] = Baseline(device.hash, written.revision)
                         updateRemoteCache(key, written)
-                    }
+                    } else lostCompareAndSet = true
                 }
-                cloud == null && device == null -> baselines.remove(key)
+                cloud == null && device == null -> {
+                    baselines.remove(key)
+                    if (deletion != null) acknowledgeDeletions += key
+                }
                 cloud != null && device == null -> {
                     if (cloud.deleted) {
                         baselines[key] = Baseline(TOMBSTONE_HASH, cloud.revision)
-                    } else if (baseline == null) {
+                        if (deletion != null) acknowledgeDeletions += key
+                    } else if (decision == HomeSyncAction.IMPORT_REMOTE) {
+                        // Missing in Room without a durable deletion intent is not a user deletion.
                         import += cloud
                         baselines[key] = Baseline(cloud.hash, cloud.revision)
-                    } else {
-                        // El registro se borró en este teléfono: publica una marca de borrado.
+                    } else if (decision == HomeSyncAction.DELETE_REMOTE && baseline != null && baseline.revision == cloud.revision) {
                         val deleted = writeTombstoneIfRevision(cloud, baseline.revision)
                         if (deleted != null) {
                             baselines[key] = Baseline(TOMBSTONE_HASH, deleted.revision)
                             updateRemoteCache(key, deleted)
-                        }
+                            acknowledgeDeletions += key
+                        } else lostCompareAndSet = true
+                    } else if (decision == HomeSyncAction.KEEP_BOTH_AS_CONFLICT) {
+                        // Preserve the local deletion request as a resolvable conflict if cloud moved.
+                        archiveConflict(key, requireNotNull(deletion).toLocalRecord(), cloud.revision)
+                        import += cloud
+                        baselines[key] = Baseline(cloud.hash, cloud.revision)
+                        acknowledgeDeletions += key
                     }
                 }
-                cloud != null && device != null && cloud.deleted -> {
+                cloud != null && device != null && cloud.deleted && decision == HomeSyncAction.REMOVE_LOCAL -> {
                     if (device.hash != baseline?.hash) archiveConflict(key, device, cloud.revision)
                     remove += device
                     baselines[key] = Baseline(TOMBSTONE_HASH, cloud.revision)
                 }
-                cloud != null && device != null && cloud.hash == device.hash -> {
+                cloud != null && device != null && decision == HomeSyncAction.NO_CHANGE -> {
+                    if (deletion != null) acknowledgeDeletions += key
                     baselines[key] = Baseline(cloud.hash, cloud.revision)
                 }
                 cloud != null && device != null -> {
-                    val localChanged = baseline == null || device.hash != baseline.hash
-                    val remoteChanged = baseline == null || cloud.hash != baseline.hash
+                    if (deletion != null) acknowledgeDeletions += key
                     when {
-                        localChanged && !remoteChanged -> {
+                        decision == HomeSyncAction.UPLOAD_LOCAL -> {
                             val written = writeIfRevision(device, cloud.revision)
                             if (written != null) {
                                 baselines[key] = Baseline(device.hash, written.revision)
                                 updateRemoteCache(key, written)
-                            }
+                            } else lostCompareAndSet = true
                         }
-                        !localChanged && remoteChanged -> {
+                        decision == HomeSyncAction.IMPORT_REMOTE -> {
                             import += cloud
                             baselines[key] = Baseline(cloud.hash, cloud.revision)
                         }
-                        else -> {
+                        decision == HomeSyncAction.KEEP_BOTH_AS_CONFLICT -> {
                             // Conflicto simultáneo: conservar una copia privada antes de aplicar
                             // la versión aceptada por Firestore. No se descarta silenciosamente.
                             archiveConflict(key, device, cloud.revision)
                             import += cloud
                             baselines[key] = Baseline(cloud.hash, cloud.revision)
                         }
+                        else -> lostCompareAndSet = true
                     }
                 }
             }
@@ -327,27 +392,72 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                     value.copy(payload = JSON.encodeToString(downloaded))
                 }
             }
+            val skippedAsChanged = mutableSetOf<String>()
             database.withTransaction {
-                preparedImports.forEach { applyRemote(dao, it) }
-                remove.forEach { removeLocal(dao, it) }
+                // Recheck Room while holding its write transaction. A form may have saved after
+                // the sync snapshot; never replace or remove that newer local value from a stale plan.
+                val latestLocal = loadLocal(dao).associateBy { it.documentId }
+                preparedImports.forEach { value ->
+                    if (changedSinceRoomSnapshot(local[value.documentId]?.hash, latestLocal[value.documentId]?.hash)) {
+                        skippedAsChanged += value.documentId
+                    } else applyRemote(dao, value)
+                }
+                remove.forEach { value ->
+                    if (changedSinceRoomSnapshot(local[value.documentId]?.hash, latestLocal[value.documentId]?.hash)) {
+                        skippedAsChanged += value.documentId
+                    } else removeLocal(dao, value)
+                }
             }
+            // Let the next pass compare the preserved local edit against the same cloud revision.
+            skippedAsChanged.forEach { key ->
+                originalBaselines[key]?.let { baselines[key] = it } ?: baselines.remove(key)
+            }
+            (acknowledgeDeletions - skippedAsChanged).forEach { dao.acknowledgeSyncDeletion(it) }
             obsoleteAttachmentFiles.forEach { path -> runCatching { attachmentStorage.delete(path) } }
+        } else {
+            acknowledgeDeletions.forEach { dao.acknowledgeSyncDeletion(it) }
         }
         // Publish minimal form references after Room has reconciled remote records. This prevents
         // a newly installed, initially empty device from removing references before import.
-        if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()) {
+        if (shouldSyncQuickReferences(BuildConfig.DEBUG, BuildConfig.AUTH_EMULATOR_HOST)) {
             syncQuickSupplierReferences(dao)
+        }
+        // Trade and unit catalogs remain emulator-only: Release publishes only supplier names
+        // required by the material form, never a broader set of local catalog values.
+        if (BuildConfig.DEBUG && BuildConfig.AUTH_EMULATOR_HOST.isNotBlank()) {
             syncQuickCatalogReferences(dao)
         }
         writeBaselines(baselines)
+        if (lostCompareAndSet) return@withLock false
+        val latestLocalHashes = loadLocal(dao).associate { it.documentId to it.hash }
+        val latestPendingDeletions = dao.pendingSyncDeletions().mapTo(mutableSetOf()) { it.documentId }
+        hasConfirmedSyncState(latestLocalHashes, baselines.mapValues { it.value.hash }, latestPendingDeletions, TOMBSTONE_HASH)
+    }
+
+    /** A local-vs-baseline comparison keeps offline status messages tied to actual unsynced data. */
+    private suspend fun hasPendingLocalChanges(database: HomeDatabase): Boolean = mutex.withLock {
+        val local = loadLocal(database.homeDao()).associateBy { it.documentId }
+        val baselines = readBaselines()
+        val deletionPending = database.homeDao().pendingSyncDeletions().isNotEmpty()
+        deletionPending || hasUnsyncedRecordChanges(
+            local.mapValues { it.value.hash }, baselines.mapValues { it.value.hash }, TOMBSTONE_HASH
+        )
+    }
+
+    private suspend fun failureStatus(database: HomeDatabase): HomeSyncStatus = try {
+        if (hasPendingLocalChanges(database)) HomeSyncStatus.PENDING else HomeSyncStatus.ERROR
+    } catch (error: Exception) {
+        Log.w(TAG, "No se pudo determinar si hay cambios locales pendientes", error)
+        HomeSyncStatus.ERROR
     }
 
     private suspend fun loadLocal(dao: HomeDao): List<LocalRecord> = buildList {
-        dao.employees().first().forEach { add(local("employee", it.id.toString(), it)) }
+        // Photos stay on each device without Firebase Storage; omit local paths from the shared hash.
+        dao.employees().first().forEach { add(local("employee", it.id.toString(), employeeForCloudSync(it))) }
         dao.projects().first().forEach { add(local("project", it.id.toString(), it)) }
         dao.hours().first().forEach { add(local("hours", it.id.toString(), it)) }
         dao.movements().first().forEach { add(local("movement", it.id.toString(), it)) }
-        dao.subcontractors().first().forEach { add(local("subcontractor", it.id.toString(), it)) }
+        dao.subcontractors().first().forEach { add(local("subcontractor", it.id.toString(), subcontractorForCloudSync(it))) }
         dao.suppliers().first().forEach { add(local("supplier", it.id.toString(), it)) }
         dao.materials().first().forEach { add(local("material", it.id.toString(), it)) }
         dao.workerMeta().first().forEach { add(local("workerMeta", identity(it.workerKind, it.workerId.toString(), it.workZone), it)) }
@@ -396,7 +506,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
     private suspend fun applyRemote(dao: HomeDao, value: RemoteRecord) {
         when (value.kind) {
             "employee" -> {
-                val remote = JSON.decodeFromString<EmpleadoEntity>(value.payload)
+                val remote = decodeSyncedEmployee(value.payload)
                 val localPhoto = dao.employeeOnce(remote.id)?.fotoUrl
                 dao.putSyncedEmployee(remote.copy(fotoUrl = localPhoto))
             }
@@ -434,12 +544,12 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             "subcontractor" -> dao.removeSyncedSubcontractor(value.identity.toLong())
             "supplier" -> dao.removeSyncedSupplier(value.identity.toLong())
             "material" -> dao.removeSyncedMaterial(value.identity.toLong())
-            "workerMeta" -> identityParts(value.identity).let { dao.deleteWorkerZone(it[0], it[1].toLong(), it[2]) }
-            "assignment" -> identityParts(value.identity).let { dao.unassign(it[0], it[1].toLong(), it[2].toLong()) }
+            "workerMeta" -> identityParts(value.identity).let { dao.removeSyncedWorkerZone(it[0], it[1].toLong(), it[2]) }
+            "assignment" -> identityParts(value.identity).let { dao.removeSyncedAssignment(it[0], it[1].toLong(), it[2].toLong()) }
             "obligation" -> dao.removeSyncedObligation(value.identity.toLong())
             "task" -> dao.removeSyncedTask(value.identity.toLong())
             "materialUse" -> dao.removeSyncedMaterialUse(value.identity.toLong())
-            "zoneLocation" -> identityParts(value.identity).let { dao.deleteZoneLocation(it[0], it[1].toLong(), it[2]) }
+            "zoneLocation" -> identityParts(value.identity).let { dao.removeSyncedZoneLocation(it[0], it[1].toLong(), it[2]) }
             "shift" -> dao.removeSyncedShift(value.identity.toLong())
             "weeklyTime" -> dao.removeSyncedWeeklyTime(value.identity.toLong())
             "projectBudget" -> dao.removeSyncedProjectBudget(value.identity.toLong())
@@ -502,7 +612,8 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
     }
 
     private suspend fun archiveConflict(key: String, local: LocalRecord, remoteRevision: Long) {
-        val conflictId = sha256("$key|$remoteRevision|${local.hash}|$deviceId")
+        // Same conflicting snapshot seen by two devices is one unresolved issue, not two warnings.
+        val conflictId = syncConflictDocumentId(key, remoteRevision, local.hash)
         val ref = conflicts.document(conflictId)
         firestore.runTransaction { transaction ->
             if (!transaction.get(ref).exists()) transaction.set(ref, mapOf(
@@ -517,17 +628,43 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         val kind = document.getString("kind") ?: return null
         val identity = document.getString("identity") ?: return null
         val deleted = document.getBoolean("deleted") ?: false
-        val payload = document.getString("payload").orEmpty()
-        val hash = document.getString("hash") ?: if (deleted) TOMBSTONE_HASH else sha256(payload)
+        val rawPayload = document.getString("payload").orEmpty()
+        val payload = if (deleted) rawPayload else canonicalCloudPayload(kind, rawPayload) ?: rawPayload
+        // Compare semantic records, not JSON omitted-default differences or device-only photo paths.
+        val hash = if (deleted) TOMBSTONE_HASH else sha256(payload)
         return RemoteRecord(document.id, kind, identity, payload, hash, document.getLong("revision") ?: 0L, deleted)
     }
+
+    private fun canonicalCloudPayload(kind: String, payload: String): String? = runCatching {
+        when (kind) {
+            "employee" -> JSON.encodeToString(decodeSyncedEmployee(payload).copy(fotoUrl = null))
+            "project" -> JSON.encodeToString(JSON.decodeFromString<UnidadTrabajoEntity>(payload))
+            "hours" -> JSON.encodeToString(JSON.decodeFromString<RegistroHorasEntity>(payload))
+            "movement" -> JSON.encodeToString(JSON.decodeFromString<HomeMovement>(payload))
+            "subcontractor" -> JSON.encodeToString(JSON.decodeFromString<SubcontratadoEntity>(payload).copy(fotoUrl = null))
+            "supplier" -> JSON.encodeToString(JSON.decodeFromString<ProveedorEntity>(payload))
+            "material" -> JSON.encodeToString(JSON.decodeFromString<MaterialEntity>(payload))
+            "workerMeta" -> JSON.encodeToString(JSON.decodeFromString<HomeWorkerMeta>(payload))
+            "assignment" -> JSON.encodeToString(JSON.decodeFromString<HomeAssignment>(payload))
+            "obligation" -> JSON.encodeToString(JSON.decodeFromString<HomeObligation>(payload))
+            "task" -> JSON.encodeToString(JSON.decodeFromString<HomeTask>(payload))
+            "materialUse" -> JSON.encodeToString(JSON.decodeFromString<ConsumoMaterialEntity>(payload))
+            "zoneLocation" -> JSON.encodeToString(JSON.decodeFromString<HomeZoneLocation>(payload))
+            "shift" -> JSON.encodeToString(JSON.decodeFromString<HomeShift>(payload))
+            "weeklyTime" -> JSON.encodeToString(JSON.decodeFromString<HomeWeeklyTime>(payload))
+            "projectBudget" -> JSON.encodeToString(JSON.decodeFromString<HomeProjectBudget>(payload))
+            else -> null
+        }
+    }.getOrNull()
 
     private fun readBaselines(): Map<String, Baseline> = try {
         JSON.decodeFromString(prefs.getString(KEY_BASELINES, "{}") ?: "{}")
     } catch (_: Exception) { emptyMap() }
 
-    private fun writeBaselines(value: Map<String, Baseline>) {
-        prefs.edit().putString(KEY_BASELINES, JSON.encodeToString(value)).apply()
+    private suspend fun writeBaselines(value: Map<String, Baseline>) = withContext(Dispatchers.IO) {
+        check(prefs.edit().putString(KEY_BASELINES, JSON.encodeToString(value)).commit()) {
+            "No se pudo guardar la confirmación local de sincronización"
+        }
     }
 
     private fun updateRemoteCache(key: String, value: RemoteRecord) {
@@ -545,6 +682,8 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         val documentId = documentId(kind, identity)
         return LocalRecord(documentId, kind, identity, payload, sha256(payload))
     }
+
+    private fun HomeSyncDeletionEntity.toLocalRecord() = LocalRecord(documentId, kind, identity, payload, hash)
 
     private fun documentId(kind: String, identity: String): String =
         Base64.encodeToString("$kind:$identity".toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)

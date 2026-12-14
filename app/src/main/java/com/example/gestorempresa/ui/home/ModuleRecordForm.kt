@@ -206,7 +206,7 @@ import kotlinx.coroutines.launch
                             else if (projectId != null && state.projects.none { it.id == projectId && it.estado != "FINALIZADO" }) error = "Selecciona un proyecto pendiente."
                             else vm.save({
                                 selectedWorkerIds.forEach { worker ->
-                                    zones.forEach { setWorkerMeta(HomeWorkerMeta(workerKind, worker, it)) }
+                                    zones.forEach { addWorkerZone(HomeWorkerMeta(workerKind, worker, it)) }
                                     projectId?.let { assign(HomeAssignment(workerKind, worker, it)) }
                                 }
                             }, ::finishNewRecord)

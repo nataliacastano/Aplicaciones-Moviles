@@ -7,7 +7,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.gestorempresa.data.local.entities.*
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
 
 @Entity(tableName = "movimientos")
 @Serializable
@@ -29,8 +32,23 @@ data class HomeMovement(
 @Serializable
 data class HomeProjectBudget(@PrimaryKey val projectId: Long, val amountCents: Long, val notes: String = "")
 
+/** Durable intent and a private snapshot so offline deletes are reconciled without inferring from absence. */
+@Entity(tableName = "home_sync_deletions")
+@Serializable
+data class HomeSyncDeletionEntity(
+    @PrimaryKey val documentId: String,
+    val kind: String,
+    val identity: String,
+    val payload: String,
+    val hash: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface HomeDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun enqueueSyncDeletion(value: HomeSyncDeletionEntity)
+    @Query("SELECT * FROM home_sync_deletions ORDER BY createdAtMillis") suspend fun pendingSyncDeletions(): List<HomeSyncDeletionEntity>
+    @Query("DELETE FROM home_sync_deletions WHERE documentId = :documentId") suspend fun acknowledgeSyncDeletion(documentId: String)
     @Query("SELECT * FROM empleados ORDER BY nombre, apellidos")
     fun employees(): Flow<List<EmpleadoEntity>>
     @Query("SELECT * FROM unidades_trabajo ORDER BY titulo")
@@ -43,18 +61,35 @@ interface HomeDao {
     fun projectBudgets(): Flow<List<HomeProjectBudget>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun saveProjectBudget(value: HomeProjectBudget)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedProjectBudget(value: HomeProjectBudget)
-    @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun deleteProjectBudget(id: Long)
+    @Query("SELECT * FROM home_project_budgets WHERE projectId = :id") suspend fun projectBudgetOnce(id: Long): HomeProjectBudget?
+    @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun deleteProjectBudgetRow(id: Long)
+    @Transaction suspend fun deleteProjectBudget(id: Long) {
+        projectBudgetOnce(id)?.let { queueLocalDeletion("projectBudget", id.toString(), it) }
+        deleteProjectBudgetRow(id)
+    }
     @Query("DELETE FROM home_project_budgets WHERE projectId = :id") suspend fun removeSyncedProjectBudget(id: Long)
     @Insert suspend fun insertEmployee(value: EmpleadoEntity): Long
     suspend fun addEmployee(value: EmpleadoEntity): Long = insertEmployee(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedEmployee(value: EmpleadoEntity)
     @Query("DELETE FROM empleados WHERE id = :id") suspend fun removeSyncedEmployee(id: Long)
     @Update suspend fun updateEmployee(value: EmpleadoEntity)
+    @Transaction suspend fun updateEmployeeFromEdit(base: EmpleadoEntity, edited: EmpleadoEntity, overwrite: Boolean = false) {
+        val latest = employeeOnce(base.id) ?: throw IllegalStateException("El empleado ya no existe")
+        val merged = mergeEmployeeEdit(base, edited, latest, overwrite)
+        if (merged.conflicts.isNotEmpty() && !overwrite) throw ConcurrentRecordEditException(merged.conflicts)
+        updateEmployee(merged.value)
+    }
     @Insert suspend fun insertProject(value: UnidadTrabajoEntity): Long
     suspend fun addProject(value: UnidadTrabajoEntity): Long = insertProject(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedProject(value: UnidadTrabajoEntity)
     @Query("DELETE FROM unidades_trabajo WHERE id = :id") suspend fun removeSyncedProject(id: Long)
     @Update suspend fun updateProject(value: UnidadTrabajoEntity)
+    @Transaction suspend fun updateProjectFromEdit(base: UnidadTrabajoEntity, edited: UnidadTrabajoEntity, overwrite: Boolean = false) {
+        val latest = projectOnce(base.id) ?: throw IllegalStateException("El servicio o proyecto ya no existe")
+        val merged = mergeProjectEdit(base, edited, latest, overwrite)
+        if (merged.conflicts.isNotEmpty() && !overwrite) throw ConcurrentRecordEditException(merged.conflicts)
+        updateProject(merged.value)
+    }
     @Insert suspend fun insertHours(value: RegistroHorasEntity): Long
     suspend fun addHours(value: RegistroHorasEntity): Long = insertHours(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedHours(value: RegistroHorasEntity)
@@ -72,7 +107,11 @@ interface HomeDao {
         updateMovement(value)
         receipts.forEach { addAttachment(it.copy(ownerKind = "MOVIMIENTO", ownerId = value.id)) }
     }
-    @Query("DELETE FROM movimientos WHERE id = :id") suspend fun deleteMovement(id: Long)
+    @Query("DELETE FROM movimientos WHERE id = :id") suspend fun deleteMovementRow(id: Long)
+    @Transaction suspend fun deleteMovement(id: Long) {
+        movementOnce(id)?.let { queueLocalDeletion("movement", id.toString(), it) }
+        deleteMovementRow(id)
+    }
     @Transaction suspend fun deleteMovementAndReceipts(id: Long) {
         deleteAttachmentsOf("MOVIMIENTO", id)
         deleteMovement(id)
@@ -89,8 +128,15 @@ interface HomeDao {
      * Devuelve el id del movimiento y las rutas de archivo que ya no usa ninguna ficha (se pueden borrar).
      */
     @Transaction suspend fun saveMovementWithReceipts(value: HomeMovement, newReceipts: List<HomeAttachment>,
-        removedReceiptIds: Set<Long> = emptySet()): Pair<Long, List<String>> {
-        val movementId = if (value.id > 0 && movementExists(value.id)) { updateMovement(value); value.id } else addMovement(value)
+        removedReceiptIds: Set<Long> = emptySet(), base: HomeMovement? = null, overwriteConflicts: Boolean = false): Pair<Long, List<String>> {
+        val movementId = if (value.id > 0 && movementExists(value.id)) {
+            val latest = movementOnce(value.id) ?: throw IllegalStateException("El movimiento ya no existe")
+            val opened = base ?: throw ConcurrentRecordEditException(listOf("registro"))
+            val merged = mergeMovementEdit(opened, value, latest, overwriteConflicts)
+            if (merged.conflicts.isNotEmpty() && !overwriteConflicts) throw ConcurrentRecordEditException(merged.conflicts)
+            updateMovement(merged.value)
+            value.id
+        } else addMovement(value)
         val removed = if (removedReceiptIds.isEmpty()) emptyList() else movementReceipts(movementId).filter { it.id in removedReceiptIds }
         removed.forEach { deleteAttachment(it.id) }
         newReceipts.forEach { addAttachment(it.copy(id = 0, ownerKind = "MOVIMIENTO", ownerId = movementId)) }
@@ -105,6 +151,7 @@ interface HomeDao {
         return receipts.map { it.path }.distinct().filter { attachmentsUsingPath(it) == 0 }
     }
     @Query("SELECT EXISTS(SELECT 1 FROM movimientos WHERE id = :id)") suspend fun movementExists(id: Long): Boolean
+    @Query("SELECT * FROM movimientos WHERE id = :id") suspend fun movementOnce(id: Long): HomeMovement?
     @Query("SELECT * FROM subcontratados ORDER BY nombreComercial")
     fun subcontractors(): Flow<List<SubcontratadoEntity>>
     @Query("SELECT * FROM proveedores ORDER BY nombreEmpresa")
@@ -128,24 +175,70 @@ interface HomeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedSubcontractor(value: SubcontratadoEntity)
     @Query("DELETE FROM subcontratados WHERE id = :id") suspend fun removeSyncedSubcontractor(id: Long)
     @Update suspend fun updateSubcontractor(value: SubcontratadoEntity)
+    @Transaction suspend fun updateSubcontractorFromEdit(base: SubcontratadoEntity, edited: SubcontratadoEntity, overwrite: Boolean = false) {
+        val latest = subcontractorOnce(base.id) ?: throw IllegalStateException("El subcontratado ya no existe")
+        val merged = mergeSubcontractorEdit(base, edited, latest, overwrite)
+        if (merged.conflicts.isNotEmpty() && !overwrite) throw ConcurrentRecordEditException(merged.conflicts)
+        updateSubcontractor(merged.value)
+    }
     @Insert suspend fun insertSupplier(value: ProveedorEntity): Long
     suspend fun addSupplier(value: ProveedorEntity): Long = insertSupplier(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedSupplier(value: ProveedorEntity)
     @Query("DELETE FROM proveedores WHERE id = :id") suspend fun removeSyncedSupplier(id: Long)
     @Update suspend fun updateSupplier(value: ProveedorEntity)
+    @Transaction suspend fun updateSupplierFromEdit(base: ProveedorEntity, edited: ProveedorEntity, overwrite: Boolean = false) {
+        val latest = supplierOnce(base.id) ?: throw IllegalStateException("El proveedor ya no existe")
+        val merged = mergeSupplierEdit(base, edited, latest, overwrite)
+        if (merged.conflicts.isNotEmpty() && !overwrite) throw ConcurrentRecordEditException(merged.conflicts)
+        updateSupplier(merged.value)
+    }
     @Insert suspend fun insertMaterial(value: MaterialEntity): Long
     suspend fun addMaterial(value: MaterialEntity): Long = insertMaterial(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMaterial(value: MaterialEntity)
     @Query("DELETE FROM materiales WHERE id = :id") suspend fun removeSyncedMaterial(id: Long)
     @Update suspend fun updateMaterial(value: MaterialEntity)
+    @Transaction suspend fun updateMaterialFromEdit(base: MaterialEntity, edited: MaterialEntity, overwrite: Boolean = false) {
+        val latest = materialOnce(base.id) ?: throw IllegalStateException("El material ya no existe")
+        val merged = mergeMaterialEdit(base, edited, latest, overwrite)
+        if (merged.conflicts.isNotEmpty() && !overwrite) throw ConcurrentRecordEditException(merged.conflicts)
+        updateMaterial(merged.value)
+    }
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun setWorkerMeta(value: HomeWorkerMeta)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedWorkerMeta(value: HomeWorkerMeta)
+    @Query("SELECT * FROM home_worker_meta WHERE workerKind = :kind AND workerId = :workerId")
+    suspend fun workerZonesOnce(kind: String, workerId: Long): List<HomeWorkerMeta>
+    @Transaction suspend fun addWorkerZone(meta: HomeWorkerMeta): HomeWorkerMeta {
+        val name = meta.workZone.trim().replace(Regex("\\s+"), " ")
+        require(name.isNotEmpty()) { "Indica el nombre de la zona laboral." }
+        val normalized = meta.copy(workZone = name)
+        val existing = workerZonesOnce(meta.workerKind, meta.workerId)
+            .firstOrNull { canonicalWorkZoneName(it.workZone) == canonicalWorkZoneName(name) }
+        if (existing != null) return existing
+        setWorkerMeta(normalized)
+        return normalized
+    }
+    @Query("SELECT * FROM home_worker_meta WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
+    suspend fun workerZoneOnce(kind: String, workerId: Long, zone: String): HomeWorkerMeta?
     @Query("DELETE FROM home_worker_meta WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
-    suspend fun deleteWorkerZone(kind: String, workerId: Long, zone: String)
+    suspend fun deleteWorkerZoneRow(kind: String, workerId: Long, zone: String)
+    @Query("DELETE FROM home_worker_meta WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
+    suspend fun removeSyncedWorkerZone(kind: String, workerId: Long, zone: String)
+    @Transaction suspend fun deleteWorkerZone(kind: String, workerId: Long, zone: String) {
+        workerZoneOnce(kind, workerId, zone)?.let { queueLocalDeletion("workerMeta", homeSyncIdentity(kind, workerId.toString(), zone), it) }
+        deleteWorkerZoneRow(kind, workerId, zone)
+    }
     @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun assign(value: HomeAssignment)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedAssignment(value: HomeAssignment)
+    @Query("SELECT * FROM home_assignments WHERE workerKind = :kind AND workerId = :workerId AND projectId = :projectId")
+    suspend fun assignmentOnce(kind: String, workerId: Long, projectId: Long): HomeAssignment?
     @Query("DELETE FROM home_assignments WHERE workerKind = :kind AND workerId = :workerId AND projectId = :projectId")
-    suspend fun unassign(kind: String, workerId: Long, projectId: Long)
+    suspend fun deleteAssignmentRow(kind: String, workerId: Long, projectId: Long)
+    @Query("DELETE FROM home_assignments WHERE workerKind = :kind AND workerId = :workerId AND projectId = :projectId")
+    suspend fun removeSyncedAssignment(kind: String, workerId: Long, projectId: Long)
+    @Transaction suspend fun unassign(kind: String, workerId: Long, projectId: Long) {
+        assignmentOnce(kind, workerId, projectId)?.let { queueLocalDeletion("assignment", homeSyncIdentity(kind, workerId.toString(), projectId.toString()), it) }
+        deleteAssignmentRow(kind, workerId, projectId)
+    }
     @Insert suspend fun insertObligation(value: HomeObligation): Long
     suspend fun addObligation(value: HomeObligation): Long = insertObligation(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedObligation(value: HomeObligation)
@@ -158,13 +251,35 @@ interface HomeDao {
     suspend fun addShift(value: HomeShift): Long = insertShift(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedShift(value: HomeShift)
     @Update suspend fun updateShift(value: HomeShift)
-    @Query("DELETE FROM home_shifts WHERE id = :id") suspend fun deleteShift(id: Long)
+    @Query("SELECT * FROM home_shifts WHERE id = :id") suspend fun shiftOnce(id: Long): HomeShift?
+    @Query("DELETE FROM home_shifts WHERE id = :id") suspend fun deleteShiftRow(id: Long)
+    @Transaction suspend fun deleteShift(id: Long) {
+        shiftOnce(id)?.let { queueLocalDeletion("shift", id.toString(), it) }
+        deleteShiftRow(id)
+    }
     @Query("DELETE FROM home_shifts WHERE id = :id") suspend fun removeSyncedShift(id: Long)
     @Insert suspend fun insertWeeklyTime(value: HomeWeeklyTime): Long
     suspend fun addWeeklyTime(value: HomeWeeklyTime): Long = insertWeeklyTime(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedWeeklyTime(value: HomeWeeklyTime)
     @Update suspend fun updateWeeklyTime(value: HomeWeeklyTime)
-    @Query("DELETE FROM home_weekly_times WHERE id = :id") suspend fun deleteWeeklyTime(id: Long)
+    @Query("SELECT * FROM home_weekly_times WHERE id = :id") suspend fun weeklyTimeOnce(id: Long): HomeWeeklyTime?
+    @Transaction suspend fun saveWeeklyTimeDays(existingId: Long?, template: HomeWeeklyTime, dayOfWeeks: List<Int>) {
+        val days = dayOfWeeks.distinct().sorted()
+        require(days.isNotEmpty() && days.all { it in 1..7 }) { "Selecciona al menos un día válido." }
+        val existing = existingId?.let { weeklyTimeOnce(it) ?: throw IllegalStateException("El horario ya no está disponible.") }
+        if (existing == null) {
+            days.forEach { day -> addWeeklyTime(template.copy(id = 0, dayOfWeek = day)) }
+        } else {
+            // Una edición conserva el ID original para un día y crea IDs únicos para los demás.
+            updateWeeklyTime(template.copy(id = existing.id, dayOfWeek = days.first()))
+            days.drop(1).forEach { day -> addWeeklyTime(template.copy(id = 0, dayOfWeek = day)) }
+        }
+    }
+    @Query("DELETE FROM home_weekly_times WHERE id = :id") suspend fun deleteWeeklyTimeRow(id: Long)
+    @Transaction suspend fun deleteWeeklyTime(id: Long) {
+        weeklyTimeOnce(id)?.let { queueLocalDeletion("weeklyTime", id.toString(), it) }
+        deleteWeeklyTimeRow(id)
+    }
     @Query("DELETE FROM home_weekly_times WHERE id = :id") suspend fun removeSyncedWeeklyTime(id: Long)
     @Query("DELETE FROM home_weekly_times WHERE scheduleKind = 'HABITUAL' AND workerKind = :kind AND workerId = :id") suspend fun deleteWorkerWeeklyTimes(kind: String, id: Long)
     @Query("DELETE FROM home_weekly_times WHERE scheduleKind = 'APERTURA' AND projectId = :id") suspend fun deleteProjectWeeklyTimes(id: Long)
@@ -199,6 +314,14 @@ interface HomeDao {
     @Query("DELETE FROM home_assignments WHERE workerKind = 'EMPLEADO' AND workerId = :id") suspend fun deleteEmployeeAssignments(id: Long)
     @Query("DELETE FROM home_obligations WHERE workerKind = 'EMPLEADO' AND workerId = :id") suspend fun deleteEmployeeObligations(id: Long)
     @Transaction suspend fun deleteEmployeeAndHistory(id: Long) {
+        employeeOnce(id)?.let { queueLocalDeletion("employee", id.toString(), it) }
+        hours().first().filter { it.empleadoId == id }.forEach { queueLocalDeletion("hours", it.id.toString(), it) }
+        workerMeta().first().filter { it.workerKind == "EMPLEADO" && it.workerId == id }.forEach { queueLocalDeletion("workerMeta", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.workZone), it) }
+        assignments().first().filter { it.workerKind == "EMPLEADO" && it.workerId == id }.forEach { queueLocalDeletion("assignment", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.projectId.toString()), it) }
+        obligations().first().filter { it.workerKind == "EMPLEADO" && it.workerId == id }.forEach { queueLocalDeletion("obligation", it.id.toString(), it) }
+        shifts().first().filter { it.workerKind == "EMPLEADO" && it.workerId == id }.forEach { queueLocalDeletion("shift", it.id.toString(), it) }
+        weeklyTimes().first().filter { it.workerKind == "EMPLEADO" && it.workerId == id }.forEach { queueLocalDeletion("weeklyTime", it.id.toString(), it) }
+        zoneLocations().first().filter { it.workerKind == "EMPLEADO" && it.workerId == id }.forEach { queueLocalDeletion("zoneLocation", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.workZone), it) }
         deleteEmployeeHours(id); deleteEmployeeMeta(id); deleteEmployeeAssignments(id); deleteEmployeeObligations(id); deleteWorkerShifts("EMPLEADO", id); deleteWorkerWeeklyTimes("EMPLEADO", id)
         deleteAttachmentsOf("EMPLEADO", id); deleteZoneLocationsOf("EMPLEADO", id); deleteEmployee(id)
     }
@@ -209,6 +332,14 @@ interface HomeDao {
     @Query("DELETE FROM home_assignments WHERE workerKind = 'SUBCONTRATADO' AND workerId = :id") suspend fun deleteSubcontractorAssignments(id: Long)
     @Query("DELETE FROM home_obligations WHERE workerKind = 'SUBCONTRATADO' AND workerId = :id") suspend fun deleteSubcontractorObligations(id: Long)
     @Transaction suspend fun deleteSubcontractorAndHistory(id: Long) {
+        subcontractorOnce(id)?.let { queueLocalDeletion("subcontractor", id.toString(), it) }
+        hours().first().filter { it.subcontratadoId == id }.forEach { queueLocalDeletion("hours", it.id.toString(), it) }
+        workerMeta().first().filter { it.workerKind == "SUBCONTRATADO" && it.workerId == id }.forEach { queueLocalDeletion("workerMeta", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.workZone), it) }
+        assignments().first().filter { it.workerKind == "SUBCONTRATADO" && it.workerId == id }.forEach { queueLocalDeletion("assignment", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.projectId.toString()), it) }
+        obligations().first().filter { it.workerKind == "SUBCONTRATADO" && it.workerId == id }.forEach { queueLocalDeletion("obligation", it.id.toString(), it) }
+        shifts().first().filter { it.workerKind == "SUBCONTRATADO" && it.workerId == id }.forEach { queueLocalDeletion("shift", it.id.toString(), it) }
+        weeklyTimes().first().filter { it.workerKind == "SUBCONTRATADO" && it.workerId == id }.forEach { queueLocalDeletion("weeklyTime", it.id.toString(), it) }
+        zoneLocations().first().filter { it.workerKind == "SUBCONTRATADO" && it.workerId == id }.forEach { queueLocalDeletion("zoneLocation", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.workZone), it) }
         deleteSubcontractorHours(id); deleteSubcontractorMeta(id); deleteSubcontractorAssignments(id); deleteSubcontractorObligations(id); deleteWorkerShifts("SUBCONTRATADO", id); deleteWorkerWeeklyTimes("SUBCONTRATADO", id)
         deleteAttachmentsOf("SUBCONTRATADO", id); deleteZoneLocationsOf("SUBCONTRATADO", id); deleteSubcontractor(id)
     }
@@ -220,12 +351,21 @@ interface HomeDao {
     @Query("DELETE FROM home_attachments WHERE ownerKind = 'MATERIAL' AND ownerId IN (SELECT id FROM materiales WHERE proveedorId = :id)")
     suspend fun deleteSupplierMaterialAttachments(id: Long)
     @Transaction suspend fun deleteSupplierAndMaterials(id: Long) {
+        supplierOnce(id)?.let { queueLocalDeletion("supplier", id.toString(), it) }
+        val removedMaterials = materials().first().filter { it.proveedorId == id }
+        removedMaterials.forEach { queueLocalDeletion("material", it.id.toString(), it) }
+        val removedMaterialIds = removedMaterials.map { it.id }.toSet()
+        materialUses().first().filter { it.materialId in removedMaterialIds }.forEach { queueLocalDeletion("materialUse", it.id.toString(), it) }
         deleteSupplierMaterialUses(id); deleteSupplierMaterialAttachments(id); deleteSupplierMaterials(id)
         deleteAttachmentsOf("PROVEEDOR", id); deleteSupplier(id)
     }
     @Query("DELETE FROM materiales WHERE id = :id") suspend fun deleteMaterialOnly(id: Long)
     @Query("DELETE FROM consumos_materiales WHERE materialId = :id") suspend fun deleteMaterialUsesOf(id: Long)
-    @Transaction suspend fun deleteMaterial(id: Long) { deleteMaterialUsesOf(id); deleteAttachmentsOf("MATERIAL", id); deleteMaterialOnly(id) }
+    @Transaction suspend fun deleteMaterial(id: Long) {
+        materialOnce(id)?.let { queueLocalDeletion("material", id.toString(), it) }
+        materialUses().first().filter { it.materialId == id }.forEach { queueLocalDeletion("materialUse", it.id.toString(), it) }
+        deleteMaterialUsesOf(id); deleteAttachmentsOf("MATERIAL", id); deleteMaterialOnly(id)
+    }
 
     @Query("DELETE FROM registros_horas WHERE unidadTrabajoId = :id") suspend fun deleteProjectHours(id: Long)
     @Query("DELETE FROM movimientos WHERE projectId = :id") suspend fun deleteProjectMovements(id: Long)
@@ -236,6 +376,15 @@ interface HomeDao {
     @Query("DELETE FROM consumos_materiales WHERE unidadTrabajoId = :id") suspend fun deleteProjectMaterialUses(id: Long)
     @Query("DELETE FROM unidades_trabajo WHERE id = :id") suspend fun deleteProject(id: Long)
     @Transaction suspend fun deleteProjectAndHistory(id: Long) {
+        projectOnce(id)?.let { queueLocalDeletion("project", id.toString(), it) }
+        hours().first().filter { it.unidadTrabajoId == id }.forEach { queueLocalDeletion("hours", it.id.toString(), it) }
+        movements().first().filter { it.projectId == id }.forEach { queueLocalDeletion("movement", it.id.toString(), it) }
+        projectBudgetOnce(id)?.let { queueLocalDeletion("projectBudget", id.toString(), it) }
+        assignments().first().filter { it.projectId == id }.forEach { queueLocalDeletion("assignment", homeSyncIdentity(it.workerKind, it.workerId.toString(), it.projectId.toString()), it) }
+        tasks().first().filter { it.projectId == id }.forEach { queueLocalDeletion("task", it.id.toString(), it) }
+        shifts().first().filter { it.projectId == id }.forEach { queueLocalDeletion("shift", it.id.toString(), it) }
+        weeklyTimes().first().filter { it.scheduleKind == "APERTURA" && it.projectId == id }.forEach { queueLocalDeletion("weeklyTime", it.id.toString(), it) }
+        materialUses().first().filter { it.unidadTrabajoId == id }.forEach { queueLocalDeletion("materialUse", it.id.toString(), it) }
         deleteProjectHours(id); deleteProjectMovements(id); deleteProjectBudget(id); deleteProjectAssignments(id); deleteProjectTasks(id); deleteProjectShifts(id); deleteProjectWeeklyTimes(id)
         deleteProjectMaterialUses(id); deleteAttachmentsOf("PROYECTO", id); deleteProject(id)
     }
@@ -289,7 +438,12 @@ interface HomeDao {
     @Insert suspend fun insertMaterialUse(value: ConsumoMaterialEntity): Long
     suspend fun addMaterialUse(value: ConsumoMaterialEntity): Long = insertMaterialUse(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedMaterialUse(value: ConsumoMaterialEntity)
-    @Query("DELETE FROM consumos_materiales WHERE id = :id") suspend fun deleteMaterialUse(id: Long)
+    @Query("SELECT * FROM consumos_materiales WHERE id = :id") suspend fun materialUseOnce(id: Long): ConsumoMaterialEntity?
+    @Query("DELETE FROM consumos_materiales WHERE id = :id") suspend fun deleteMaterialUseRow(id: Long)
+    @Transaction suspend fun deleteMaterialUse(id: Long) {
+        materialUseOnce(id)?.let { queueLocalDeletion("materialUse", id.toString(), it) }
+        deleteMaterialUseRow(id)
+    }
     @Query("DELETE FROM consumos_materiales WHERE id = :id") suspend fun removeSyncedMaterialUse(id: Long)
     @Query("UPDATE empleados SET fotoUrl = :path WHERE id = :id") suspend fun setEmployeePhoto(id: Long, path: String?)
     @Query("UPDATE subcontratados SET fotoUrl = :path WHERE id = :id") suspend fun setSubcontractorPhoto(id: Long, path: String?)
@@ -298,14 +452,22 @@ interface HomeDao {
     @Query("SELECT * FROM home_zone_locations") fun zoneLocations(): Flow<List<HomeZoneLocation>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun setZoneLocation(value: HomeZoneLocation)
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedZoneLocation(value: HomeZoneLocation)
+    @Query("SELECT * FROM home_zone_locations WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
+    suspend fun zoneLocationOnce(kind: String, workerId: Long, zone: String): HomeZoneLocation?
     @Query("DELETE FROM home_zone_locations WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
-    suspend fun deleteZoneLocation(kind: String, workerId: Long, zone: String)
+    suspend fun deleteZoneLocationRow(kind: String, workerId: Long, zone: String)
+    @Query("DELETE FROM home_zone_locations WHERE workerKind = :kind AND workerId = :workerId AND workZone = :zone")
+    suspend fun removeSyncedZoneLocation(kind: String, workerId: Long, zone: String)
+    @Transaction suspend fun deleteZoneLocation(kind: String, workerId: Long, zone: String) {
+        zoneLocationOnce(kind, workerId, zone)?.let { queueLocalDeletion("zoneLocation", homeSyncIdentity(kind, workerId.toString(), zone), it) }
+        deleteZoneLocationRow(kind, workerId, zone)
+    }
     @Query("DELETE FROM home_zone_locations WHERE workerKind = :kind AND workerId = :workerId")
     suspend fun deleteZoneLocationsOf(kind: String, workerId: Long)
     /** Añade (o actualiza) una zona laboral con su ubicación en una sola operación. */
     @Transaction suspend fun saveWorkZone(meta: HomeWorkerMeta, location: HomeZoneLocation?) {
-        setWorkerMeta(meta)
-        if (location != null) setZoneLocation(location) else deleteZoneLocation(meta.workerKind, meta.workerId, meta.workZone)
+        val canonical = addWorkerZone(meta)
+        if (location != null) setZoneLocation(location.copy(workZone = canonical.workZone))
     }
     @Transaction suspend fun removeWorkZone(kind: String, workerId: Long, zone: String) {
         deleteWorkerZone(kind, workerId, zone); deleteZoneLocation(kind, workerId, zone)
@@ -329,6 +491,22 @@ private fun HomeWeeklyTime.withCloudId() = if (id > 0) this else copy(id = cloud
 private fun HomeAttachment.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun ConsumoMaterialEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 
+private val SYNC_DELETION_JSON = Json { encodeDefaults = true; explicitNulls = false }
+private suspend inline fun <reified T> HomeDao.queueLocalDeletion(kind: String, identity: String, value: T) {
+    val payload = when (value) {
+        is EmpleadoEntity -> SYNC_DELETION_JSON.encodeToString(employeeForCloudSync(value))
+        is SubcontratadoEntity -> SYNC_DELETION_JSON.encodeToString(subcontractorForCloudSync(value))
+        else -> SYNC_DELETION_JSON.encodeToString(value)
+    }
+    enqueueSyncDeletion(HomeSyncDeletionEntity(
+        documentId = homeSyncDocumentId(kind, identity),
+        kind = kind,
+        identity = identity,
+        payload = payload,
+        hash = homeSyncPayloadHash(payload)
+    ))
+}
+
 /** Almacén del módulo 2 por empresa; no modifica las tablas de autenticación.
  * No importa registros del almacén anterior porque carecen de empresa propietaria.
  * Coordinar este contrato con los demás módulos antes de su integración de datos.
@@ -336,7 +514,7 @@ private fun ConsumoMaterialEntity.withCloudId() = if (id > 0) this else copy(id 
     @Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
     RegistroHorasEntity::class, HomeMovement::class, SubcontratadoEntity::class, ProveedorEntity::class,
     MaterialEntity::class, HomeWorkerMeta::class, HomeAssignment::class, HomeObligation::class,
-    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class], version = 13, exportSchema = true,
+    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 14, exportSchema = true,
     // 3 → 4 solo crea las tablas de adjuntos y de consumo de materiales (funciones avanzadas).
     // 5 → 6 crea la tabla de ubicaciones de las zonas laborales.
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 5, to = 6)])
@@ -356,7 +534,7 @@ abstract class HomeDatabase : RoomDatabase() {
                 }
                 Room.databaseBuilder(context.applicationContext, HomeDatabase::class.java,
                     databaseName).addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
-                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13).build()
+                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14).build()
             }
         }
     }
@@ -423,5 +601,11 @@ private val HOME_MIGRATION_11_12 = object : Migration(11, 12) {
 private val HOME_MIGRATION_12_13 = object : Migration(12, 13) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS quick_registration_imports (submissionId TEXT NOT NULL PRIMARY KEY, category TEXT NOT NULL, localRecordId INTEGER NOT NULL, importedAtMillis INTEGER NOT NULL)")
+    }
+}
+
+private val HOME_MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS home_sync_deletions (documentId TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, identity TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL, createdAtMillis INTEGER NOT NULL)")
     }
 }

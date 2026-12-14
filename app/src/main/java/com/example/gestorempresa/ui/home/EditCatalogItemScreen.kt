@@ -43,6 +43,11 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     val subcontractor = state.subcontractors.firstOrNull { selection.kind == CatalogKind.SUBCONTRACTORS && it.id == selection.id }
     val supplier = state.suppliers.firstOrNull { selection.kind == CatalogKind.SUPPLIERS && it.id == selection.id }
     val material = state.materials.firstOrNull { selection.kind == CatalogKind.MATERIALS && it.id == selection.id }
+    val projectEditBase = remember(selection) { project }
+    val subcontractorEditBase = remember(selection) { subcontractor }
+    val supplierEditBase = remember(selection) { supplier }
+    val materialEditBase = remember(selection) { material }
+    var pendingConflictRetry by remember(selection) { mutableStateOf<(() -> Unit)?>(null) }
     var title by remember(selection) { mutableStateOf(project?.titulo ?: subcontractor?.nombreComercial ?: supplier?.nombreEmpresa ?: material?.nombreMaterial.orEmpty()) }
     var client by remember(selection) { mutableStateOf(project?.clienteNombre.orEmpty()) }
     var location by remember(selection) { mutableStateOf(project?.direccionUbicacion.orEmpty()) }
@@ -68,6 +73,8 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     var error by remember(selection) { mutableStateOf<String?>(null) }
     val saving by vm.saving.collectAsStateWithLifecycle()
     val saveError by vm.saveError.collectAsStateWithLifecycle()
+    val saveConflict by vm.saveConflict.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(selection) { vm.saveError.value = null; vm.clearSaveConflict() }
     val kind = selection.kind
     val recordExists = when (kind) {
         CatalogKind.PROJECTS -> project != null
@@ -82,6 +89,26 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
         CatalogKind.SUPPLIERS -> "Editar proveedor"
         CatalogKind.MATERIALS -> "Editar material"
         CatalogKind.EMPLOYEES -> "Editar registro"
+    }
+    fun saveProjectEdit(updated: UnidadTrabajoEntity) {
+        val base = projectEditBase ?: return
+        pendingConflictRetry = { vm.save({ updateProjectFromEdit(base, updated, overwrite = true) }, onBack) }
+        vm.save({ updateProjectFromEdit(base, updated) }, onBack)
+    }
+    fun saveSubcontractorEdit(updated: SubcontratadoEntity) {
+        val base = subcontractorEditBase ?: return
+        pendingConflictRetry = { vm.save({ updateSubcontractorFromEdit(base, updated, overwrite = true) }, onBack) }
+        vm.save({ updateSubcontractorFromEdit(base, updated) }, onBack)
+    }
+    fun saveSupplierEdit(updated: ProveedorEntity) {
+        val base = supplierEditBase ?: return
+        pendingConflictRetry = { vm.save({ updateSupplierFromEdit(base, updated, overwrite = true) }, onBack) }
+        vm.save({ updateSupplierFromEdit(base, updated) }, onBack)
+    }
+    fun saveMaterialEdit(updated: MaterialEntity) {
+        val base = materialEditBase ?: return
+        pendingConflictRetry = { vm.save({ updateMaterialFromEdit(base, updated, overwrite = true) }, onBack) }
+        vm.save({ updateMaterialFromEdit(base, updated) }, onBack)
     }
     Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack, enabled = !saving) { Text("Volver sin guardar") }
@@ -155,7 +182,14 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
             }
             CatalogKind.EMPLOYEES -> Unit
         }
-        (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (saveConflict != null) {
+            Text("Hay cambios simultáneos en: ${saveConflict!!.joinToString()}. Si eliges sobrescribir, se guardarán los demás cambios remotos y solo se reemplazarán estos campos.",
+                color = MaterialTheme.colorScheme.error)
+            TextButton(enabled = !saving && pendingConflictRetry != null, onClick = { pendingConflictRetry?.invoke() }) {
+                Text("Sobrescribir esos campos")
+            }
+            TextButton(enabled = !saving, onClick = { vm.clearSaveConflict(); onBack() }) { Text("Cancelar y volver") }
+        } else (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = recordExists && !saving, modifier = Modifier.fillMaxWidth(), onClick = {
             error = null
             val number = amount.replace(',', '.').toDoubleOrNull()
@@ -168,7 +202,7 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                         val updated = project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = if (type == "PROYECTO") client.trim() else "",
                             direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
                             latitud = locationLatitude, longitud = locationLongitude)
-                        if (updated == project) onBack() else vm.save({ updateProject(updated) }, onBack)
+                        if (updated == project) onBack() else saveProjectEdit(updated)
                     }
                 }
                 CatalogKind.SUBCONTRACTORS -> {
@@ -182,7 +216,7 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                     else {
                         val updated = subcontractor!!.copy(nombreComercial = title.trim(), personaContacto = contact.trim(), cifDni = tax.trim(),
                             telefono = savedPhone, email = email.trim(), oficio = trade.trim(), tarifaHoraPorDefecto = subcontractorRate)
-                        if (updated == subcontractor) onBack() else vm.save({ updateSubcontractor(updated) }, onBack)
+                        if (updated == subcontractor) onBack() else saveSubcontractorEdit(updated)
                     }
                 }
                 CatalogKind.SUPPLIERS -> {
@@ -195,14 +229,14 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                     }
                     else {
                         val updated = supplier!!.copy(nombreEmpresa = title.trim(), personaContacto = contact.trim(), cif = tax.trim(), telefono = savedPhone, email = email.trim())
-                        if (updated == supplier) onBack() else vm.save({ updateSupplier(updated) }, onBack)
+                        if (updated == supplier) onBack() else saveSupplierEdit(updated)
                     }
                 }
                 CatalogKind.MATERIALS -> {
                     if (title.isBlank() || unit.isBlank() || supplierId == null || number == null || !number.isFinite() || number < 0) error = "Completa nombre, proveedor, unidad y precio válido."
                     else {
                         val updated = material!!.copy(nombreMaterial = title.trim(), proveedorId = supplierId!!, unidadMedida = unit.trim(), precioUnitario = number)
-                        if (updated == material) onBack() else vm.save({ updateMaterial(updated) }, onBack)
+                        if (updated == material) onBack() else saveMaterialEdit(updated)
                     }
                 }
                 CatalogKind.EMPLOYEES -> Unit

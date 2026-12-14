@@ -5,6 +5,13 @@ import androidx.room.ColumnInfo
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
+import java.text.Normalizer
+import java.util.Locale
+
+internal fun canonicalWorkZoneName(value: String): String = Normalizer
+    .normalize(value.trim().replace(Regex("\\s+"), " "), Normalizer.Form.NFD)
+    .replace(Regex("\\p{Mn}+"), "")
+    .lowercase(Locale.ROOT)
 
 /** workerKind: EMPLEADO o SUBCONTRATADO. La zona laboral nunca se deduce de la residencia. */
 @Entity(tableName = "home_worker_meta", primaryKeys = ["workerKind", "workerId", "workZone"])

@@ -301,9 +301,16 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                 Column {
                     if (syncStatus == HomeSyncStatus.PENDING && syncUid != null) {
                         Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
-                            Text("Cambios guardados en este móvil; la sincronización está pendiente.",
+                            Text("Hay cambios guardados en este móvil pendientes de sincronizar.",
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (syncStatus == HomeSyncStatus.ERROR && syncUid != null) {
+                        Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                            Text("No se pudo confirmar la sincronización con Firebase. Los datos locales se conservan; se reintentará al recuperar la conexión.",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     } else if (syncUid == null) {

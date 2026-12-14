@@ -15,7 +15,7 @@ data class EmpleadoEntity(
 
     val nombre: String,
     val apellidos: String,
-    val dni: String,
+    val dni: String = "",
     val telefono: String,
     val email: String,
     val oficio: String,

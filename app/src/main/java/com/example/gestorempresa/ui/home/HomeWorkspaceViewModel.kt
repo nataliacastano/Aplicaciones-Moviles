@@ -124,6 +124,8 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
     private var observation: Job? = null
     val saving = MutableStateFlow(false)
     val saveError = MutableStateFlow<String?>(null)
+    val saveConflict = MutableStateFlow<List<String>?>(null)
+    fun clearSaveConflict() { saveConflict.value = null }
     val catalogFilters = MutableStateFlow<Map<CatalogKind, CatalogFilters>>(emptyMap())
     fun filter(kind: CatalogKind, value: CatalogFilters) { catalogFilters.update { it + (kind to value) } }
     /** Filtros de Movimientos: se conservan al abrir un movimiento y volver a la lista. */
@@ -152,9 +154,11 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
         if (saving.value) return
         saving.value = true
         saveError.value = null
+        saveConflict.value = null
         viewModelScope.launch {
             try { dao.action(); onSuccess() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: ConcurrentRecordEditException) { saveConflict.value = e.fields; saveError.value = e.message }
             catch (e: HomeSaveException) { saveError.value = e.message }
             catch (_: Exception) { saveError.value = "No se ha podido guardar. Inténtalo de nuevo." }
             finally { saving.value = false }
@@ -165,9 +169,11 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
         if (saving.value) return
         saving.value = true
         saveError.value = null
+        saveConflict.value = null
         viewModelScope.launch {
             try { onSuccess(dao.action()) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: ConcurrentRecordEditException) { saveConflict.value = e.fields; saveError.value = e.message }
             catch (e: HomeSaveException) { saveError.value = e.message }
             catch (_: Exception) { saveError.value = "No se ha podido guardar. Inténtalo de nuevo." }
             finally { saving.value = false }

@@ -35,6 +35,7 @@ class EmployeeOptionalFieldsTest {
         assertNotNull(EmployeeOptionalFields.personNameError("Ana123"))
         assertNull(EmployeeOptionalFields.spanishDniError("00000000T"))
         assertNull(EmployeeOptionalFields.spanishDniError("X0000000T"))
+        assertNotNull(EmployeeOptionalFields.spanishDniError(""))
         assertNotNull(EmployeeOptionalFields.spanishDniError("00000000A"))
     }
 }

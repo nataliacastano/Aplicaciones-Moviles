@@ -37,7 +37,8 @@ fun WorkZonePickerDialog(initialName: String = "", initialLocation: HomeZoneLoca
     var name by rememberSaveable { mutableStateOf(initialName) }
     val duplicated = existingNames.any { it.normalizedSearch() == name.normalizedSearch() && it != initialName }
     Dialog(onDismissRequest = { if (!saving) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Surface(Modifier.fillMaxWidth(0.94f).widthIn(max = 720.dp).fillMaxHeight(0.92f), shape = RoundedCornerShape(24.dp)) {
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 OutlinedTextField(name, { name = it }, label = { Text("Nombre de la zona *") }, singleLine = true,
                     enabled = !saving && initialName.isBlank(), isError = duplicated || name.isBlank(),
@@ -47,6 +48,7 @@ fun WorkZonePickerDialog(initialName: String = "", initialLocation: HomeZoneLoca
                     initialPoint = initialLocation?.let { it.latitude to it.longitude }, saving = saving, onCancel = onDismiss,
                     onConfirm = { location -> if (name.isNotBlank() && !duplicated) onConfirm(name.trim(), location) })
             }
+        }
         }
     }
 }
