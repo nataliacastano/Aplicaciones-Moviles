@@ -25,6 +25,7 @@ class AttachmentStorage(context: Context, companyId: Long) {
     private val authority = "${appContext.packageName}.fileprovider"
     val folder: File = File(appContext.filesDir, "adjuntos/empresa_$companyId")
     private val cameraFolder: File get() = File(appContext.cacheDir, "camara").apply { mkdirs() }
+    private val pendingDocumentsFolder: File get() = File(appContext.cacheDir, "documentos_pendientes").apply { mkdirs() }
 
     /** Prepara un archivo temporal donde la app de cámara guardará la foto. */
     fun newCameraTarget(): Pair<File, Uri> {
@@ -69,6 +70,32 @@ class AttachmentStorage(context: Context, companyId: Long) {
         target.absolutePath
     }
 
+    /** Temporary private PDF for a form that has not been saved yet. */
+    suspend fun savePendingGenerated(prefix: String, extension: String, write: (OutputStream) -> Unit): String = withContext(Dispatchers.IO) {
+        val safePrefix = prefix.replace(Regex("[^A-Za-z0-9_-]"), "_")
+        val target = File(pendingDocumentsFolder, "${safePrefix}_${System.currentTimeMillis()}_${(1000..9999).random()}.$extension")
+        try { target.outputStream().use(write) } catch (e: Exception) { target.delete(); throw e }
+        target.absolutePath
+    }
+
+    /** Copies a generated private-cache file to this company's durable attachment directory. */
+    suspend fun importPendingFile(path: String, prefix: String, mimeType: String): StoredFile = withContext(Dispatchers.IO) {
+        val source = File(path).canonicalFile
+        require(source.parentFile == pendingDocumentsFolder.canonicalFile && source.isFile && source.length() > 0) {
+            "El documento temporal ya no está disponible."
+        }
+        val extension = source.extension.ifBlank { mimeType.substringAfter('/', "bin") }
+        val target = newFile(prefix, extension)
+        try { source.copyTo(target, overwrite = true) }
+        catch (e: Exception) { target.delete(); throw e }
+        StoredFile(target.absolutePath, source.nameWithoutExtension, mimeType)
+    }
+
+    fun deletePendingFile(path: String?) {
+        val file = path?.let(::File)?.let { runCatching { it.canonicalFile }.getOrNull() } ?: return
+        if (file.parentFile == pendingDocumentsFolder.canonicalFile) file.delete()
+    }
+
     /** Enlace content:// para abrir o compartir el archivo con otra app. */
     fun shareUri(path: String): Uri = FileProvider.getUriForFile(appContext, authority, File(path))
 
@@ -85,7 +112,7 @@ class AttachmentStorage(context: Context, companyId: Long) {
          */
         suspend fun cleanTemporaryFiles(context: Context, maxAgeMillis: Long = 24L * 60 * 60 * 1000) = withContext(Dispatchers.IO) {
             val limit = System.currentTimeMillis() - maxAgeMillis
-            listOf("camara", "ajuste_fotos").forEach { name ->
+            listOf("camara", "ajuste_fotos", "documentos_pendientes").forEach { name ->
                 File(context.cacheDir, name).listFiles()?.filter { it.isFile && it.lastModified() < limit }?.forEach { it.delete() }
             }
         }

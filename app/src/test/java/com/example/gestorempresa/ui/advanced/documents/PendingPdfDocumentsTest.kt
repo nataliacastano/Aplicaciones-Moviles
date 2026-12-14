@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.gestorempresa.data.local.HomeDatabase
+import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.local.entities.EmpleadoEntity
 import com.example.gestorempresa.data.media.AttachmentStorage
 import kotlinx.coroutines.flow.first
@@ -55,5 +56,33 @@ class PendingPdfDocumentsTest {
         assertThrows(Exception::class.java) { runBlocking { dao.attachPendingPdfs(storage, "EMPLEADO", 1, docs) } }
         assertTrue(dao.attachments().first().isEmpty())
         assertTrue(storage.folder.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun scannedPdfStagedInPrivateCacheIsCopiedAndLinkedWithEmployeeInOneRoomTransaction() = runBlocking {
+        val companyId = 910022L
+        val dao = HomeDatabase.forCompany(context, companyId).homeDao()
+        val storage = AttachmentStorage(context, companyId)
+        val staged = storage.savePendingGenerated("scan-test", "pdf") { it.write("%PDF-1.4\nprivate test".toByteArray()) }
+        val stored = storage.importPendingFile(staged, "empleado", "application/pdf")
+        try {
+            val id = dao.addEmployeeWithAttachments(
+                EmpleadoEntity(nombre = "Marta", apellidos = "Escaneo", dni = "", telefono = "", email = "", oficio = "Limpieza",
+                    tipoEmpleado = "COMPLETO", salarioBase = 0.0, lugarResidencia = "", direccionPersonal = ""),
+                listOf(HomeAttachment(ownerKind = "EMPLEADO", ownerId = 0, type = "DOCUMENTO", category = "CONTRATO",
+                    name = "Contrato escaneado", description = "Alta", path = stored.path, mimeType = stored.mimeType,
+                    createdAt = "2026-12-14", expiresAt = "2027-12-14"))
+            )
+            val employee = dao.employees().first().single { it.id == id }
+            val attachment = dao.attachments().first().single()
+            assertEquals("Marta", employee.nombre)
+            assertEquals(id, attachment.ownerId)
+            assertEquals("CONTRATO", attachment.category)
+            assertEquals("2027-12-14", attachment.expiresAt)
+            assertTrue(File(attachment.path).isFile)
+            assertTrue(attachment.path.startsWith(storage.folder.path))
+        } finally {
+            storage.delete(stored.path)
+            storage.deletePendingFile(staged)
+        }
     }
 }

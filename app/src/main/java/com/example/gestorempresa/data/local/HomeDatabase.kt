@@ -79,6 +79,16 @@ interface HomeDao {
         if (merged.conflicts.isNotEmpty() && !overwrite) throw ConcurrentRecordEditException(merged.conflicts)
         updateEmployee(merged.value)
     }
+    @Transaction suspend fun addEmployeeWithAttachments(value: EmpleadoEntity, attachments: List<HomeAttachment>): Long {
+        val employeeId = addEmployee(value)
+        attachments.forEach { attachment -> addAttachment(attachment.copy(id = 0, ownerKind = "EMPLEADO", ownerId = employeeId)) }
+        return employeeId
+    }
+    @Transaction suspend fun updateEmployeeWithAttachments(base: EmpleadoEntity, edited: EmpleadoEntity,
+        overwrite: Boolean, attachments: List<HomeAttachment>) {
+        updateEmployeeFromEdit(base, edited, overwrite)
+        attachments.forEach { attachment -> addAttachment(attachment.copy(id = 0, ownerKind = "EMPLEADO", ownerId = base.id)) }
+    }
     @Insert suspend fun insertProject(value: UnidadTrabajoEntity): Long
     suspend fun addProject(value: UnidadTrabajoEntity): Long = insertProject(value.withCloudId())
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedProject(value: UnidadTrabajoEntity)
