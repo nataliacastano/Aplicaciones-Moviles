@@ -140,7 +140,7 @@ private fun OsmMapContent(pins: List<MapPin>, modifier: Modifier, interactive: B
         handlers.add(handler)
         onDispose { handlers.remove(handler) }
     }
-    Box(modifier.clipToBounds().testTag("osm-map")) {
+    Box(modifier.clipToBounds()) {
     val rendered = remember(mapView) { mutableListOf<Any?>() }
     AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize().testTag(if (loaded) "osm-map-loaded" else if (showError) "osm-map-error" else "osm-map-loading"), update = { view ->
         val overlayKey = listOf(pins, interactive, onTap != null)

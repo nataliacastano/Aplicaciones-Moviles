@@ -22,4 +22,4 @@
 - Falta comprobar con dos dispositivos y registros ficticios la sincronización real, conflictos, desconexión y reconexión. Los archivos siguen siendo locales y se transfieren manualmente.
 - Falta comprobar cámara física, selector de galería, teclado, fuente ampliada y TalkBack en el Vivo; revisar también rotación y mapas con conexión real. El emulador no demuestra disponibilidad de proveedores externos.
 - No se modificaron Firebase de producción ni el Vivo. No hubo cambios de rama, commits ni push.
-- Git conserva modificaciones anteriores y archivos nuevos. Revisar antes de subir .idea, firebase-phase3-test.json, git, los archivos de nombres anómalos y los temporales de tools/quick-registration-poc. No se eliminaron.
+- Tras integrar los cambios remotos, se repitieron las pruebas: 179 unitarias y 16 instrumentadas correctas. Se corrigió una etiqueta duplicada del mapa. La carga de teselas externas depende de la conexión y sigue pendiente de verificación real. - Los archivos locales de IDE y temporales se conservaron fuera del commit.
