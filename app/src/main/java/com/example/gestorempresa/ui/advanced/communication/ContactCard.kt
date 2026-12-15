@@ -110,7 +110,7 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
     val missing = placeholdersOf(finalMessage)
     // Horas (HH:mm, inicio antes que fin) y fechas válidas antes de poder enviar.
     val fieldErrors = messageFieldErrors(messageValues, placeholders)
-    val selectionsValid = (!usesMaterials || materialLines.isNotEmpty() && materialLines.all { validMessageQuantity(it.quantity) }) && (!usesServices || selectedServices.isNotEmpty())
+    val selectionsValid = (!usesMaterials || materialLines.isNotEmpty() && materialLines.all { it.name.isNotBlank() && validMessageQuantity(it.quantity) }) && (!usesServices || selectedServices.isNotEmpty())
     var triedToSend by remember { mutableStateOf(false) }
     val hasWhatsapp = whatsappNumber(contact.phone) != null
     val hasEmail = contact.email.isNotBlank()

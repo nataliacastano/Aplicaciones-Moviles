@@ -64,7 +64,8 @@ fun MaterialMessageEditor(lines: List<MaterialMessageLine>, onChange: (List<Mate
             key(line.id?.let { "catalog:$it" } ?: "manual:$index") {
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(line.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        if (line.id == null) OutlinedTextField(line.name, { name -> onChange(lines.mapIndexed { i, l -> if (i == index) l.copy(name = name) else l }) }, Modifier.weight(1f), label = { Text("Material") }, singleLine = true)
+                        else Text(line.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         TextButton(onClick = { onChange(lines.filterIndexed { i, _ -> i != index }) }) { Text("Quitar") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
