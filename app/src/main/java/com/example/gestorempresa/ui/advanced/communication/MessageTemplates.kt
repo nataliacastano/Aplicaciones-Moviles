@@ -25,18 +25,21 @@ val messageTemplates = listOf(
     MessageTemplate("Renovación de documentación", "Hola [NOMBRE], necesitamos renovar esta documentación: [DOCUMENTO]. Envíanos la versión actualizada cuando puedas."),
     MessageTemplate("Aviso de turno", "Hola [NOMBRE], te recordamos tu turno del [FECHA], de [HORA_INICIO] a [HORA_FIN], en [LUGAR]."),
     MessageTemplate("Solicitud de presupuesto", "Buenos días. Nos gustaría solicitar un presupuesto para los siguientes productos o materiales: [MATERIALES]."),
-    MessageTemplate("Consultar disponibilidad", "Buenos días. ¿Disponéis actualmente de [MATERIAL]?"),
-    MessageTemplate("Realizar pedido", "Buenos días. Nos gustaría realizar un pedido de [CANTIDAD] unidades de [MATERIAL]."),
+    MessageTemplate("Consultar disponibilidad", "Buenos días. ¿Disponéis actualmente de estos materiales? [MATERIALES]"),
+    MessageTemplate("Realizar pedido", "Buenos días. Nos gustaría realizar un pedido de los siguientes materiales: [MATERIALES]."),
     MessageTemplate("Consultar entrega", "Buenos días. ¿Podríais confirmarnos la fecha prevista de entrega del pedido [REFERENCIA]?"),
     MessageTemplate("Solicitar factura", "Buenos días. Por favor, ¿podríais enviarnos la factura correspondiente al pedido [REFERENCIA]?"),
+    MessageTemplate("Consulta de proyecto", "Buenos días. Nos gustaría coordinar los trabajos del proyecto [PROYECTO]. ¿Podéis confirmarnos los detalles?"),
     MessageTemplate(CUSTOM_TEMPLATE, "")
 )
 
 private val supplierTemplateTitles = setOf("Solicitud de presupuesto", "Consultar disponibilidad", "Realizar pedido", "Consultar entrega", "Solicitar factura", CUSTOM_TEMPLATE)
 private val employeeTemplateTitles = setOf("Acudir a un lugar", "Asignación a un servicio", "Reconocimiento médico", "Curso próximo a caducar",
     "Documentación pendiente", "Cambio de horario", "Cambio de lugar de trabajo", "Registro de horas", "Renovación de documentación", "Aviso de turno", CUSTOM_TEMPLATE)
+private val subcontractorTemplateTitles = setOf("Acudir a un lugar", "Asignación a un servicio", "Documentación pendiente", "Renovación de documentación", "Consulta de proyecto", CUSTOM_TEMPLATE)
 fun templatesForRecipient(kind: String): List<MessageTemplate> = when (kind) {
     "PROVEEDOR" -> messageTemplates.filter { it.title in supplierTemplateTitles }
+    "SUBCONTRATADO" -> messageTemplates.filter { it.title in subcontractorTemplateTitles }
     else -> messageTemplates.filter { it.title in employeeTemplateTitles }
 }
 

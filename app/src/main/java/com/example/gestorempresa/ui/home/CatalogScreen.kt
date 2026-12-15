@@ -3,11 +3,16 @@ package com.example.gestorempresa.ui.home
 import com.example.gestorempresa.BuildConfig
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -22,7 +27,8 @@ import com.example.gestorempresa.ui.advanced.media.PersonPlaceholder
 @Composable
 fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel,
     onBack: () -> Unit, onNavigate: (String) -> Unit, onSelect: (CatalogSelection) -> Unit,
-    onEditEmployee: (Long) -> Unit, onQuickRegistration: () -> Unit = {}) {
+    onEditEmployee: (Long) -> Unit, onQuickRegistration: () -> Unit = {},
+    onEditProject: (Long) -> Unit = {}, onDeleteProject: (Long) -> Unit = {}) {
     val allFilters by vm.catalogFilters.collectAsStateWithLifecycle()
     val filter = allFilters[kind] ?: CatalogFilters()
     val rows = state.catalog(kind)
@@ -38,7 +44,9 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
         (filter.toDate.isNotEmpty() && !validDate(filter.toDate)) ||
         (filter.fromDate.isNotEmpty() && filter.toDate.isNotEmpty() && filter.fromDate > filter.toDate)
     fun update(value: CatalogFilters) = vm.filter(kind, value)
-    LazyColumn(modifier = Modifier.testTag("catalog-list"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    LazyColumn(modifier = Modifier.widthIn(max = 1040.dp).fillMaxWidth().align(Alignment.TopCenter).testTag("catalog-list"),
+        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TextButton(onClick = onBack) { Text("Volver") } }
         item { Text(kind.title, style = MaterialTheme.typography.headlineMedium) }
         item { Button(onClick = { onNavigate(kind.newRoute) }) { Text("+ Añadir") } }
@@ -103,7 +111,11 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
             rows.isEmpty() -> item { EmptyCatalog("Todavía no hay registros. Pulsa + Añadir para crear el primero.") }
             visible.isEmpty() -> item { EmptyCatalog("No hay coincidencias. Prueba a limpiar la búsqueda y los filtros.") }
             else -> items(visible, key = { it.id }) { row ->
-                Card(onClick = { onSelect(CatalogSelection(kind, row.id)) }, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                if (kind == CatalogKind.PROJECTS) ProjectCatalogRow(row, saving,
+                    onOpen = { onSelect(CatalogSelection(kind, row.id)) },
+                    onEdit = { onEditProject(row.id) }, onDelete = { onDeleteProject(row.id) },
+                    onStatus = { status -> vm.save({ setProjectStatus(row.id, status) }, {}) })
+                else Card(onClick = { onSelect(CatalogSelection(kind, row.id)) }, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (kind == CatalogKind.EMPLOYEES || kind == CatalogKind.SUBCONTRACTORS || kind == CatalogKind.PROJECTS) CatalogPicture(row, kind == CatalogKind.PROJECTS)
@@ -121,23 +133,57 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
                             }) { Text(if (row.status == "ACTIVO") "Dar de baja" else "Reactivar") }
                         }
                         if (kind == CatalogKind.EMPLOYEES) TextButton(onClick = { onEditEmployee(row.id) }) { Text("Editar empleado") }
-                        if (kind == CatalogKind.PROJECTS) {
-                            Text("${row.startDate} → ${row.endDate ?: "Sin fin previsto"}")
-                            if (row.type == "PROYECTO") {
-                                val assignedPeople = state.assignments.filter { it.projectId == row.id }
-                                    .map { state.workerName(it.workerKind, it.workerId) }.distinct()
-                                Text("Personal asignado: ${assignedPeople.joinToString().ifBlank { "Sin asignaciones" }}")
-                            }
-                            ChoiceField("Cambiar estado", row.status, listOf("ACTIVO", "PAUSADO", "FINALIZADO"), !saving) {
-                                status -> vm.save({ setProjectStatus(row.id, status) }, {})
-                            }
-                        }
                         TextButton(onClick = { onSelect(CatalogSelection(kind, row.id)) }) { Text("Abrir ficha") }
                     }
                 }
             }
         }
     }
+    }
+}
+
+@Composable
+private fun ProjectCatalogRow(row: CatalogRow, saving: Boolean, onOpen: () -> Unit,
+    onEdit: () -> Unit, onDelete: () -> Unit, onStatus: (String) -> Unit) {
+    var menuOpen by rememberSaveable(row.id) { mutableStateOf(false) }
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).clickable(onClickLabel = "Abrir ${row.title}", onClick = onOpen).padding(vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CatalogPicture(row, project = true)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(row.title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text(if (row.type == "SERVICIO" && row.startDate.isNotBlank()) "${row.status} · ${row.startDate}" else row.status,
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }, enabled = !saving,
+                    modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "Acciones de ${row.title}")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("Abrir ficha") }, onClick = { menuOpen = false; onOpen() })
+                    DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                        text = { Text("Editar") }, onClick = { menuOpen = false; onEdit() })
+                    Text("Cambiar estado", Modifier.padding(start = 16.dp, top = 6.dp), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    listOf("ACTIVO", "PAUSADO", "FINALIZADO").filter { it != row.status }.forEach { status ->
+                        DropdownMenuItem(text = { Text(status.lowercase().replaceFirstChar(Char::uppercase)) },
+                            onClick = { menuOpen = false; onStatus(status) })
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null) },
+                        text = { Text("Eliminar", color = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; onDelete() })
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
 }
 
 @Composable
@@ -148,7 +194,7 @@ private fun ActiveFilter(label: String, onRemove: () -> Unit) {
 @Composable
 private fun CatalogPicture(row: CatalogRow, project: Boolean) {
     Surface(shape = if (project) RoundedCornerShape(12.dp) else CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(60.dp)) {
+        color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(if (project) 52.dp else 60.dp)) {
         LocalImage(row.photoPath, row.title, Modifier.fillMaxSize(), contentScale = if (project) ContentScale.Fit else ContentScale.Crop, maxSide = 256,
             placeholder = if (project) ({ Box(contentAlignment = Alignment.Center) { Text("🏢", style = MaterialTheme.typography.titleLarge) } })
                 else ({ PersonPlaceholder(row.title.split(" ").take(2).mapNotNull { it.firstOrNull() }.joinToString("").uppercase()) }))

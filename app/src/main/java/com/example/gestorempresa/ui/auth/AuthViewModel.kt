@@ -7,6 +7,7 @@ import com.example.gestorempresa.domain.auth.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -198,7 +199,10 @@ class AuthViewModel @Inject constructor(
         if (operation?.isActive == true) return
         _ui.update { it.copy(ocupado = true, mensaje = null) }
         operation = viewModelScope.launch {
-            try { block() }
+            try {
+                val completed = withTimeoutOrNull(45_000L) { block(); true } ?: false
+                if (!completed) _ui.update { it.copy(mensaje = "La operación está tardando demasiado. Comprueba tu conexión y el estado de tu cuenta antes de repetirla.") }
+            }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { _ui.update { it.copy(mensaje = "No se pudo completar la operación. Inténtalo de nuevo.") } }
             finally { _ui.update { it.copy(ocupado = false) } }

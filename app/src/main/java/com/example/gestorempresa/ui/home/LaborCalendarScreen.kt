@@ -43,6 +43,7 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
     var editingShift by remember { mutableStateOf<HomeShift?>(null) }
     var editingWeekly by remember { mutableStateOf<HomeWeeklyTime?>(null) }
     val saving by vm.saving.collectAsState()
+    val saveError by vm.saveError.collectAsState()
     LaunchedEffect(initialWorker, initialProject) {
         if (initialWorker != null && initialProject == null) { showWeeklyEditor = true; showEditor = false }
         if (initialProject != null) { showEditor = true; showWeeklyEditor = false }
@@ -67,6 +68,9 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
     if (showWeeklyEditor) key(editingWeekly?.id ?: "new-weekly") { WeeklyTimeDialog(state, vm, editingWeekly, initialWorker, initialProject, onDismiss = { showWeeklyEditor = false; editingWeekly = null }) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (saveError != null && !showEditor && !showWeeklyEditor) item {
+            TextButton(onClick = { vm.saveError.value = null }) { Text("No se pudo guardar el cambio. Cerrar aviso", color = MaterialTheme.colorScheme.error) }
+        }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onBack) { Text("Volver") }
@@ -162,6 +166,7 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var attempted by rememberSaveable { mutableStateOf(false) }
     val saving by vm.saving.collectAsState()
+    val saveError by vm.saveError.collectAsState()
     val workers = if (workerKind == "EMPLEADO") state.employees.filter { it.activo }.map { it.id to "${it.nombre} ${it.apellidos}" }
         else state.subcontractors.filter { it.activo }.map { it.id to it.nombreComercial }
     val availableProjects = state.projects.filter { it.estado != "FINALIZADO" }
@@ -214,7 +219,7 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
                 if (timeRangeError != null) Text("$timeRangeError Si la hora de fin es anterior, se interpreta como turno nocturno.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (conflicts.isNotEmpty()) Text("Aviso: este trabajador ya tiene un turno que se solapa: ${conflicts.take(2).joinToString { state.projects.firstOrNull { p -> p.id == it.projectId }?.titulo ?: "otro servicio" }}. Puedes guardar si es intencionado.",
                     color = MaterialTheme.colorScheme.error)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
@@ -246,6 +251,7 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
     var attempted by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val saving by vm.saving.collectAsState()
+    val saveError by vm.saveError.collectAsState()
     val workers = if (workerKind == "EMPLEADO") state.employees.filter { it.activo }.map { it.id to "${it.nombre} ${it.apellidos}" }
         else state.subcontractors.filter { it.activo }.map { it.id to it.nombreComercial }
     val availableProjects = state.projects.filter { it.estado != "FINALIZADO" }
@@ -307,7 +313,7 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
             TimeField("Hasta", endTime, { endTime = it }, required = true, enabled = !saving, showErrors = attempted, extraError = timeError)
             if (start != null && end != null && end < start) Text("Se interpreta como un horario nocturno que termina al día siguiente.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (conflicts.isNotEmpty()) Text("Aviso: ya hay un tramo que se solapa en uno o más días seleccionados. Puedes guardarlo si corresponde a una pausa o excepción.", color = MaterialTheme.colorScheme.error)
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }, confirmButton = {
         Button(enabled = !saving && !state.loading, onClick = {

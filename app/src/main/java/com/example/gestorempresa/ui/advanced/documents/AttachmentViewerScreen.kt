@@ -30,6 +30,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.media.AttachmentStorage
+import com.example.gestorempresa.data.media.AttachmentAvailability
+import com.example.gestorempresa.data.media.attachmentAvailability
+import com.example.gestorempresa.data.media.attachmentAvailabilityLabel
 import com.example.gestorempresa.ui.advanced.media.LocalImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +56,7 @@ fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: Att
     val pagerState = rememberPagerState(initialPage = initialPhoto, pageCount = { photos.size })
     val scope = rememberCoroutineScope()
     val activeFile = if (file.type == "FOTO") photos.getOrNull(pagerState.currentPage) ?: file else file
+    val availability = attachmentAvailability(activeFile.path, storage.folder)
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = onBack) { Text("Volver") }
@@ -65,14 +69,16 @@ fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: Att
                 Text("${pagerState.currentPage + 1} de ${photos.size}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(enabled = pagerState.currentPage < photos.lastIndex, onClick = { scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) } }) { Text("Siguiente ›") }
             }
+            if (availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability) + ". Selecciona una copia desde la ficha.", color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { openExternally(context, storage, activeFile, share = false) }) { Text("Abrir con…") }
-                OutlinedButton(onClick = { openExternally(context, storage, activeFile, share = true) }) { Text("Compartir") }
+                OutlinedButton(enabled = availability == AttachmentAvailability.LOCAL, onClick = { openExternally(context, storage, activeFile, share = false) }) { Text("Abrir con…") }
+                OutlinedButton(enabled = availability == AttachmentAvailability.LOCAL, onClick = { openExternally(context, storage, activeFile, share = true) }) { Text("Compartir") }
                 if (onDelete != null) TextButton(onClick = { confirmDelete = true }) { Text("Borrar") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
+                availability != AttachmentAvailability.LOCAL -> Text(attachmentAvailabilityLabel(availability), Modifier.padding(16.dp))
                 activeFile.type == "FOTO" -> HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
                     ZoomablePhoto(photos[page])
                 }
@@ -97,8 +103,10 @@ private fun ZoomablePhoto(file: HomeAttachment) {
     var offsetY by remember(file.id) { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (File(file.path).isFile) {
+            var decoded by remember(file.path) { mutableStateOf(false) }
             val bitmap by produceState<Bitmap?>(null, file.path) {
                 value = withContext(Dispatchers.IO) { com.example.gestorempresa.data.media.decodePhotoBitmap(file.path, 2560) }
+                decoded = true
             }
             bitmap?.let { image -> Image(image.asImageBitmap(), file.name,
                 Modifier.fillMaxSize().pointerInput(file.id) {
@@ -109,15 +117,22 @@ private fun ZoomablePhoto(file: HomeAttachment) {
                     }
                 }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
                 contentScale = ContentScale.Fit) }
+            if (decoded && bitmap == null) Text("No se puede abrir esta fotografía. Selecciona otra copia.", Modifier.padding(16.dp))
         } else Text("La fotografía ya no está disponible en este dispositivo.", Modifier.padding(16.dp))
     }
 }
 
 /** Abre el archivo en otra app (visor de PDF, galería…) o lo comparte (WhatsApp, correo…). */
 fun openExternally(context: android.content.Context, storage: AttachmentStorage, file: HomeAttachment, share: Boolean) {
+    if (attachmentAvailability(file.path, storage.folder) != AttachmentAvailability.LOCAL) {
+        Toast.makeText(context, "No hay una copia local disponible para compartir o abrir.", Toast.LENGTH_SHORT).show()
+        return
+    }
     // Solo se concede permiso de LECTURA y solo a la app que elija el usuario, de forma temporal.
     // El ClipData es necesario para que el permiso pase a través del selector «Compartir».
-    val uri = storage.shareUri(file.path)
+    val uri = try { storage.shareUri(file.path) } catch (_: IllegalArgumentException) {
+        Toast.makeText(context, "No se puede acceder a este archivo.", Toast.LENGTH_SHORT).show(); return
+    }
     val intent = if (share) {
         val send = Intent(Intent.ACTION_SEND).setType(file.mimeType)
             .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, file.name)
@@ -133,9 +148,10 @@ fun openExternally(context: android.content.Context, storage: AttachmentStorage,
 /** Muestra cada página del PDF como imagen, renderizándolas solo cuando aparecen en pantalla. */
 @Composable
 private fun PdfPages(path: String) {
+    var failed by remember(path) { mutableStateOf(false) }
     val renderer by produceState<PdfRenderer?>(null, path) {
         value = withContext(Dispatchers.IO) {
-            try { PdfRenderer(ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)) } catch (_: Exception) { null }
+            try { PdfRenderer(ParcelFileDescriptor.open(File(path), ParcelFileDescriptor.MODE_READ_ONLY)) } catch (_: Exception) { failed = true; null }
         }
     }
     val current = renderer
@@ -145,19 +161,23 @@ private fun PdfPages(path: String) {
         onDispose { current?.let { pdf -> CoroutineScope(Dispatchers.IO).launch { lock.withLock { pdf.close() } } } }
     }
     if (current == null) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (failed) Text("No se puede abrir este PDF. Selecciona otra copia.") else CircularProgressIndicator() }
         return
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val widthPx = with(LocalDensity.current) { (maxWidth - 32.dp).roundToPx() }
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(current.pageCount) { index ->
+                var rendered by remember(current, index, widthPx) { mutableStateOf(false) }
                 val page by produceState<ImageBitmap?>(null, current, index, widthPx) {
                     value = withContext(Dispatchers.IO) { lock.withLock { renderPage(current, index, widthPx) } }
+                    rendered = true
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                     page?.let { Image(it, "Página ${index + 1}", Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)).background(androidx.compose.ui.graphics.Color.White)) }
-                        ?: Box(Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                        ?: Box(Modifier.fillMaxWidth().height(400.dp), contentAlignment = Alignment.Center) {
+                            if (rendered) Text("No se puede mostrar esta página.") else CircularProgressIndicator()
+                        }
                     Text("Página ${index + 1} de ${current.pageCount}", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

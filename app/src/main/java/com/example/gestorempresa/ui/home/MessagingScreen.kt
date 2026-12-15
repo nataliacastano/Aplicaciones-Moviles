@@ -28,9 +28,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun MessagingScreen(state: HomeWorkspaceState, templateStore: MessageTemplateStore, onBack: () -> Unit) {
+fun MessagingScreen(state: HomeWorkspaceState, templateStore: MessageTemplateStore, onCreateService: () -> Unit = {}, onBack: () -> Unit) {
     // Las plantillas se eligen en el redactor después de conocer el tipo de destinatario.
-    var composingFor by remember { mutableStateOf<Pair<Contact, Channel>?>(null) }
+    var contactKey by rememberSaveable { mutableStateOf("") }
+    var selectedChannel by rememberSaveable { mutableStateOf(Channel.WHATSAPP) }
     val people = state.employees.map {
         Contact("EMPLEADO", it.id, "${it.nombre} ${it.apellidos}", "Empleado · ${it.oficio}", it.telefono, it.email)
     } + state.subcontractors.map {
@@ -38,6 +39,7 @@ fun MessagingScreen(state: HomeWorkspaceState, templateStore: MessageTemplateSto
     } + state.suppliers.map {
         Contact("PROVEEDOR", it.id, it.nombreEmpresa, "Proveedor · ${it.personaContacto}", it.telefono, it.email)
     }
+    val composingFor = people.firstOrNull { "${it.kind}:${it.id}" == contactKey }
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
         item { Text("Mensajería", style = MaterialTheme.typography.headlineMedium) }
         item { Text("Contacta con empleados, subcontratados y proveedores. Al elegir un destinatario verás plantillas adecuadas para su tipo y podrás editar el mensaje antes de abrir WhatsApp o el correo.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -51,16 +53,16 @@ fun MessagingScreen(state: HomeWorkspaceState, templateStore: MessageTemplateSto
                     if (person.email.isNotBlank()) Text(person.email)
                     androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = whatsappNumber(person.phone) != null, onClick = {
-                            composingFor = person to Channel.WHATSAPP
+                            contactKey = "${person.kind}:${person.id}"; selectedChannel = Channel.WHATSAPP
                         }) { Text("WhatsApp…") }
                         Button(enabled = person.email.isNotBlank(), onClick = {
-                            composingFor = person to Channel.EMAIL
+                            contactKey = "${person.kind}:${person.id}"; selectedChannel = Channel.EMAIL
                         }) { Text("Correo…") }
                     }
                     androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(enabled = whatsappNumber(person.phone) != null && person.email.isNotBlank(), onClick = {
                             // Se abre el redactor, que envía por los dos canales paso a paso.
-                            composingFor = person to Channel.BOTH
+                            contactKey = "${person.kind}:${person.id}"; selectedChannel = Channel.BOTH
                         }) { Text("WhatsApp + Email…") }
                     }
                 }
@@ -68,10 +70,10 @@ fun MessagingScreen(state: HomeWorkspaceState, templateStore: MessageTemplateSto
         }
         item { androidx.compose.material3.TextButton(onClick = onBack) { Text("Volver a Inicio") } }
     }
-    composingFor?.let { (person, channel) ->
+    composingFor?.let { person ->
         // El redactor filtra las plantillas según person.kind.
         MessageComposerDialog(ContactInfo(person.kind, person.id, person.name,
-            person.phone, person.email), state, templateStore, initialChannel = channel) { composingFor = null }
+            person.phone, person.email), state, templateStore, initialChannel = selectedChannel, onCreateService = onCreateService) { contactKey = "" }
     }
 }
 

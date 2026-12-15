@@ -1,6 +1,8 @@
 package com.example.gestorempresa.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,16 +50,16 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     val supplierEditBase = remember(selection) { supplier }
     val materialEditBase = remember(selection) { material }
     var pendingConflictRetry by remember(selection) { mutableStateOf<(() -> Unit)?>(null) }
-    var title by remember(selection) { mutableStateOf(project?.titulo ?: subcontractor?.nombreComercial ?: supplier?.nombreEmpresa ?: material?.nombreMaterial.orEmpty()) }
-    var client by remember(selection) { mutableStateOf(project?.clienteNombre.orEmpty()) }
-    var location by remember(selection) { mutableStateOf(project?.direccionUbicacion.orEmpty()) }
-    var locationLatitude by remember(selection) { mutableStateOf(project?.latitud) }
-    var locationLongitude by remember(selection) { mutableStateOf(project?.longitud) }
-    var startDate by remember(selection) { mutableStateOf(project?.fechaInicio.orEmpty()) }
-    var endDate by remember(selection) { mutableStateOf(project?.fechaFin.orEmpty()) }
-    var type by remember(selection) { mutableStateOf(project?.tipo ?: "SERVICIO") }
-    var contact by remember(selection) { mutableStateOf(subcontractor?.personaContacto ?: supplier?.personaContacto.orEmpty()) }
-    var tax by remember(selection) { mutableStateOf(subcontractor?.cifDni ?: supplier?.cif.orEmpty()) }
+    var title by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.titulo ?: subcontractor?.nombreComercial ?: supplier?.nombreEmpresa ?: material?.nombreMaterial.orEmpty()) }
+    var client by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.clienteNombre.orEmpty()) }
+    var location by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.direccionUbicacion.orEmpty()) }
+    var locationLatitude by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.latitud) }
+    var locationLongitude by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.longitud) }
+    var startDate by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.fechaInicio.orEmpty()) }
+    var endDate by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.fechaFin.orEmpty()) }
+    var type by rememberSaveable(selection.kind, selection.id) { mutableStateOf(project?.tipo ?: "SERVICIO") }
+    var contact by rememberSaveable(selection.kind, selection.id) { mutableStateOf(subcontractor?.personaContacto ?: supplier?.personaContacto.orEmpty()) }
+    var tax by rememberSaveable(selection.kind, selection.id) { mutableStateOf(subcontractor?.cifDni ?: supplier?.cif.orEmpty()) }
     val initialPhone = remember(selection) { InternationalPhones.restore(subcontractor?.telefono ?: supplier?.telefono.orEmpty()) }
     var phone by rememberSaveable(selection.kind, selection.id) { mutableStateOf(initialPhone.number) }
     var phoneRegion by rememberSaveable(selection.kind, selection.id) { mutableStateOf(initialPhone.region) }
@@ -65,12 +67,12 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     val phoneFocus = remember { FocusRequester() }
     val phoneBring = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    var email by remember(selection) { mutableStateOf(subcontractor?.email ?: supplier?.email.orEmpty()) }
-    var trade by remember(selection) { mutableStateOf(subcontractor?.oficio.orEmpty()) }
-    var amount by remember(selection) { mutableStateOf((subcontractor?.tarifaHoraPorDefecto ?: material?.precioUnitario)?.toString().orEmpty()) }
-    var unit by remember(selection) { mutableStateOf(material?.unidadMedida.orEmpty()) }
-    var supplierId by remember(selection) { mutableStateOf<Long?>(material?.proveedorId) }
-    var error by remember(selection) { mutableStateOf<String?>(null) }
+    var email by rememberSaveable(selection.kind, selection.id) { mutableStateOf(subcontractor?.email ?: supplier?.email.orEmpty()) }
+    var trade by rememberSaveable(selection.kind, selection.id) { mutableStateOf(subcontractor?.oficio.orEmpty()) }
+    var amount by rememberSaveable(selection.kind, selection.id) { mutableStateOf((subcontractor?.tarifaHoraPorDefecto ?: material?.precioUnitario)?.toString().orEmpty()) }
+    var unit by rememberSaveable(selection.kind, selection.id) { mutableStateOf(material?.unidadMedida.orEmpty()) }
+    var supplierId by rememberSaveable(selection.kind, selection.id) { mutableStateOf<Long?>(material?.proveedorId) }
+    var error by rememberSaveable(selection.kind, selection.id) { mutableStateOf<String?>(null) }
     val saving by vm.saving.collectAsStateWithLifecycle()
     val saveError by vm.saveError.collectAsStateWithLifecycle()
     val saveConflict by vm.saveConflict.collectAsStateWithLifecycle()
@@ -110,7 +112,8 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
         pendingConflictRetry = { vm.save({ updateMaterialFromEdit(base, updated, overwrite = true) }, onBack) }
         vm.save({ updateMaterialFromEdit(base, updated) }, onBack)
     }
-    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+    Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack, enabled = !saving) { Text("Volver sin guardar") }
         Text(screenTitle, style = MaterialTheme.typography.headlineMedium)
         if (!recordExists) Text("No se encuentra este registro.", color = MaterialTheme.colorScheme.error)
@@ -120,7 +123,7 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                     ChoiceField("Tipo", type, listOf("SERVICIO", "PROYECTO"), !saving) { type = it }
                 }
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
-                if (type == "PROYECTO") EntryField("Cliente (opcional)", client, { client = it }, !saving)
+                WorkClientField(client, { client = it }, !saving, state.projects.map { it.clienteNombre })
                 AddressAutocompleteField(location, { typed ->
                     location = typed
                     locationLatitude = null
@@ -138,7 +141,7 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                         locationLongitude = chosen.longitude
                     })
                 DateEntryField(if (type == "SERVICIO") "Fecha de apertura (AAAA-MM-DD) *" else "Fecha de inicio (AAAA-MM-DD) *", startDate, { startDate = it }, !saving, true)
-                if (type == "PROYECTO") DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, endDate.isNotBlank())
+                if (type == "PROYECTO" || endDate.isNotBlank()) DateEntryField("Fecha de fin prevista (opcional)", endDate, { endDate = it }, !saving, endDate.isNotBlank())
             }
             CatalogKind.SUBCONTRACTORS -> {
                 EntryField("Nombre comercial *", title, { title = it }, !saving)
@@ -197,10 +200,10 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
             val savedPhone = if (phone.isBlank()) "" else InternationalPhones.toE164(phone, phoneRegion)
             when (kind) {
                 CatalogKind.PROJECTS -> {
-                    if (title.isBlank() || location.isBlank() || !validDate(startDate) || (type == "PROYECTO" && endDate.isNotBlank() && (!validDate(endDate) || endDate < startDate))) error = "Revisa el nombre, la ubicación y las fechas."
+                    if (title.isBlank() || location.isBlank() || !validDate(startDate) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < startDate))) error = "Revisa el nombre, la ubicación y las fechas."
                     else {
-                        val updated = project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = if (type == "PROYECTO") client.trim() else "",
-                            direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
+                        val updated = project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = client.trim(),
+                            direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = endDate.ifBlank { null },
                             latitud = locationLatitude, longitud = locationLongitude)
                         if (updated == project) onBack() else saveProjectEdit(updated)
                     }
@@ -242,5 +245,6 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 CatalogKind.EMPLOYEES -> Unit
             }
         }) { Text(if (saving) "Guardando…" else "Guardar cambios") }
+    }
     }
 }

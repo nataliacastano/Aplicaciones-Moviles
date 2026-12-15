@@ -145,7 +145,8 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
             val activity = combine(activityBase, planning) { base, plan -> base.copy(shifts = plan.first, weeklyTimes = plan.second) }
             combine(core, catalogs, activity) { c, l, a -> c.copy(subcontractors = l.subcontractors, suppliers = l.suppliers,
                 materials = l.materials, workerMeta = l.workerMeta, zoneLocations = l.zoneLocations, assignments = a.assignments, obligations = a.obligations, tasks = a.tasks,
-                attachments = a.attachments, materialUses = a.materialUses, projectBudgets = l.projectBudgets) }
+                attachments = a.attachments, materialUses = a.materialUses, projectBudgets = l.projectBudgets,
+                shifts = a.shifts, weeklyTimes = a.weeklyTimes) }
                 .catch { emit(HomeWorkspaceState(loading = false, error = "No se han podido cargar los datos. Pulsa Reintentar.")) }
                 .collect { mutableState.value = it }
         }

@@ -1,5 +1,11 @@
 package com.example.gestorempresa.ui.advanced.media
 
+import android.net.Uri
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -15,6 +21,9 @@ import androidx.compose.ui.unit.dp
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.local.HomeDao
 import com.example.gestorempresa.data.media.AttachmentStorage
+import com.example.gestorempresa.data.media.attachmentAvailability
+import com.example.gestorempresa.data.media.attachmentAvailabilityLabel
+import com.example.gestorempresa.data.media.AttachmentAvailability
 import com.example.gestorempresa.ui.home.HomeWorkspaceViewModel
 import java.time.LocalDate
 
@@ -34,13 +43,14 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
             val stored = storage.importCameraPhoto(cropped, "foto_${workerKind.lowercase()}_$workerId")
             workspace.save({
                 try { setPhoto(stored.path) } catch (e: Exception) { storage.delete(stored.path); throw e }
-                storage.delete(photoPath)
+                // Se conserva la copia anterior al sustituir la foto.
             }) {}
         },
         onRemove = photoPath?.let { { workspace.save({ setPhoto(null); storage.delete(photoPath) }) {} } })
+    val availability = photoPath?.let { attachmentAvailability(it, storage.folder) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(Modifier.size(96.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
-            LocalImage(photoPath, "Foto", Modifier.fillMaxSize(), maxSide = 384,
+            LocalImage(photoPath.takeIf { availability == AttachmentAvailability.LOCAL }, "Foto", Modifier.fillMaxSize(), maxSide = 384,
                 onClick = if (saving || flow.busy) null else flow.start,
                 placeholder = { PersonPlaceholder(initials) })
         }
@@ -48,6 +58,7 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
             FilledTonalButton(enabled = !saving && !flow.busy, onClick = flow.start) {
                 Text(if (flow.busy) "Preparando…" else if (photoPath == null) "📷 Añadir foto" else "📷 Cambiar foto")
             }
+            if (availability != null && availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability), style = MaterialTheme.typography.bodySmall)
             Text("Cámara o galería, con ajuste del encuadre.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -76,6 +87,16 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
     var captureAsCover by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var editingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
     var deletingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
+    val context = LocalContext.current
+    var replacingPhotoId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var selectedImage by rememberSaveable { mutableStateOf<String?>(null) }
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) replacingPhotoId = null
+        else {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            selectedImage = uri.toString()
+        }
+    }
     val flow = rememberImageCaptureFlow(storage, title = "Añadir imagen", circleGuide = false, onConfirmed = { cropped ->
         val stored = storage.importCameraPhoto(cropped, "foto_${ownerKind.lowercase()}_$ownerId")
         workspace.save({
@@ -93,12 +114,17 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
             else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(photos, key = { it.id }) { photo ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        LocalImage(photo.path, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320) { onOpen(photo) }
+                        val availability = attachmentAvailability(photo.path, storage.folder)
+                        LocalImage(photo.path.takeIf { availability == AttachmentAvailability.LOCAL }, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320) { onOpen(photo) }
+                        if (availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability), style = MaterialTheme.typography.labelSmall)
                         Text(if (photo.category == "PORTADA") "Portada · ${photo.createdAt}" else photo.createdAt,
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row {
                             if (ownerKind == "PROYECTO" && photo.category != "PORTADA") TextButton(enabled = !saving,
                                 onClick = { workspace.save({ setProjectCover(ownerId, photo.id) }) {} }) { Text("Establecer portada") }
+                            if (availability != AttachmentAvailability.LOCAL) TextButton(enabled = !saving, onClick = {
+                                replacingPhotoId = photo.id; imagePicker.launch(arrayOf("image/*"))
+                            }) { Text("Seleccionar copia") }
                             TextButton(enabled = !saving, onClick = { editingPhoto = photo }) { Text("Detalles") }
                             TextButton(enabled = !saving, onClick = { deletingPhoto = photo }) { Text("Eliminar") }
                         }
@@ -116,6 +142,24 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
                 Text(if (flow.busy) "Preparando…" else "📷 Añadir foto")
             }
         }
+    }
+    selectedImage?.let { uri ->
+        val target = photos.firstOrNull { it.id == replacingPhotoId }
+        fun dismissCopy() {
+            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            selectedImage = null; replacingPhotoId = null
+        }
+        AlertDialog(onDismissRequest = { if (!saving) dismissCopy() }, title = { Text("Confirmar copia de fotografía") },
+            text = { Text(if (target == null) "La fotografía ya no está en esta ficha." else
+                "La imagen seleccionada se asociará a «" + target.name + "». Se conservará cualquier copia anterior.") },
+            confirmButton = { Button(enabled = !saving && target != null, onClick = {
+                if (target != null) workspace.save({
+                    val stored = storage.importImageCopy(Uri.parse(uri))
+                    try { updateAttachmentFile(target.id, stored.path, stored.mimeType, target.name) }
+                    catch (e: Exception) { storage.delete(stored.path); throw e }
+                }) { dismissCopy() }
+            }) { Text("Confirmar") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { dismissCopy() }) { Text("Cancelar") } })
     }
     editingPhoto?.let { photo ->
         var name by remember(photo.id) { mutableStateOf(photo.name) }
@@ -139,7 +183,7 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
         AlertDialog(onDismissRequest = { deletingPhoto = null }, title = { Text("Eliminar fotografía") },
             text = { Text(if (photo.category == "PORTADA") "Se quitará esta foto. Otra foto de la galería pasará a ser portada si existe." else "Se quitará esta foto de la galería.") },
             confirmButton = { Button(enabled = !saving, onClick = {
-                workspace.save({ if (ownerKind == "PROYECTO") deleteProjectPhoto(ownerId, photo.id) else deleteAttachment(photo.id); storage.delete(photo.path) }) { deletingPhoto = null }
+                workspace.save({ if (ownerKind == "PROYECTO") deleteProjectPhoto(ownerId, photo.id) else deleteAttachment(photo.id); if (attachmentsUsingPath(photo.path) == 0) storage.delete(photo.path) }) { deletingPhoto = null }
             }) { Text("Eliminar") } }, dismissButton = { TextButton(onClick = { deletingPhoto = null }) { Text("Cancelar") } })
     }
 }

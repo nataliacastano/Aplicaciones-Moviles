@@ -4,6 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -17,6 +22,7 @@ import com.example.gestorempresa.data.local.entities.ConsumoMaterialEntity
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.ui.advanced.communication.ContactCard
 import com.example.gestorempresa.ui.advanced.communication.ContactInfo
+import com.example.gestorempresa.ui.advanced.communication.ProjectCommunication
 import com.example.gestorempresa.ui.advanced.communication.MessageTemplateStore
 import com.example.gestorempresa.ui.advanced.documents.DocumentsCard
 import com.example.gestorempresa.ui.advanced.forms.DateField
@@ -59,9 +65,7 @@ fun HomeWorkspaceState.filesOwnedBy(selection: CatalogSelection): List<String> {
 /** Parte superior de la ficha: foto (cámara/galería) y botones de comunicación (WhatsApp/Email/llamar). */
 @Composable
 fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
-    templates: MessageTemplateStore,
-    onOpenProjectWorkers: (Long) -> Unit = {}, onOpenProjectExpenses: (Long) -> Unit = {},
-    onOpenProjectMaterials: (Long) -> Unit = {}, onOpenProjectDocuments: (Long) -> Unit = {}) {
+    templates: MessageTemplateStore) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (selection.kind) {
             CatalogKind.EMPLOYEES -> state.employees.firstOrNull { it.id == selection.id }?.let { e ->
@@ -79,12 +83,7 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
                 state.projects.firstOrNull { it.id == selection.id }?.let { project ->
                     val photos = state.attachments.filter { it.ownerKind == "PROYECTO" && it.ownerId == selection.id && it.type == "FOTO" }
                     val photo = photos.firstOrNull { it.category == "PORTADA" } ?: photos.firstOrNull()
-                    if (photo != null) LocalImage(photo.path, photo.name,
-                        Modifier.fillMaxWidth().heightIn(max = 240.dp).clip(RoundedCornerShape(16.dp)),
-                        contentScale = ContentScale.Fit, maxSide = 1280)
-                    ProjectOverviewCard(project, state, photo != null)
-                    if (project.tipo == "PROYECTO") ProjectPrimaryAccesses(project.id,
-                        onOpenProjectWorkers, onOpenProjectExpenses, onOpenProjectMaterials, onOpenProjectDocuments)
+                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name)
                 }
             }
             else -> Unit
@@ -93,56 +92,51 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
 }
 
 @Composable
-private fun ProjectOverviewCard(project: com.example.gestorempresa.data.local.entities.UnidadTrabajoEntity,
-    state: HomeWorkspaceState, hasPhoto: Boolean) {
-    val budget = state.projectBudgets.firstOrNull { it.projectId == project.id }
-    val assigned = state.assignments.filter { it.projectId == project.id }
-        .distinctBy { it.workerKind to it.workerId }
-        .map { state.workerName(it.workerKind, it.workerId) }.filter(String::isNotBlank)
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!hasPhoto) Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                    Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                        Text(if (project.tipo == "PROYECTO") "🏗️" else "🧰", style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-                Column {
-                    Text("Resumen", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!hasPhoto) Text("Sin fotografía", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Text(project.clienteNombre.ifBlank { "Sin cliente asociado" }, style = MaterialTheme.typography.titleSmall)
-            Text("${project.direccionUbicacion.ifBlank { "Sin ubicación" }} · Inicio ${project.fechaInicio} · Fin ${project.fechaFin ?: "sin fecha prevista"}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Presupuesto", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(budget?.let { "${"%.2f".format(it.amountCents / 100.0)} €" } ?: "Sin presupuesto",
-                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-            }
-            if (project.tipo == "PROYECTO") Text("Trabajadores: ${assigned.joinToString().ifBlank { "Sin asignaciones" }}",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun ProjectCover(title: String, kind: String, photoPath: String?, photoName: String?) {
+    if (photoPath != null) {
+        LocalImage(photoPath, photoName ?: title,
+            Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(14.dp)),
+            contentScale = ContentScale.Crop, maxSide = 1100,
+            placeholder = { ProjectCoverPlaceholder(kind) })
+    } else ProjectCoverPlaceholder(kind)
+}
+
+@Composable
+private fun ProjectCoverPlaceholder(kind: String) {
+    Surface(Modifier.fillMaxWidth().heightIn(min = 68.dp, max = 96.dp),
+        shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Box(contentAlignment = Alignment.CenterStart) {
+            Text(if (kind == "PROYECTO") "  🏗️  Proyecto" else "  🧰  Servicio",
+                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
 @Composable
-private fun ProjectPrimaryAccesses(projectId: Long, onWorkers: (Long) -> Unit, onExpenses: (Long) -> Unit,
+fun ProjectPrimaryAccesses(projectId: Long, onWorkers: (Long) -> Unit, onExpenses: (Long) -> Unit,
     onMaterials: (Long) -> Unit, onDocuments: (Long) -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Accesos del proyecto", style = MaterialTheme.typography.titleSmall)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onWorkers(projectId) }, modifier = Modifier.weight(1f)) { Text("Trabajadores") }
-                OutlinedButton(onClick = { onExpenses(projectId) }, modifier = Modifier.weight(1f)) { Text("Movimientos") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onMaterials(projectId) }, modifier = Modifier.weight(1f)) { Text("Materiales") }
-                OutlinedButton(onClick = { onDocuments(projectId) }, modifier = Modifier.weight(1f)) { Text("Documentos") }
-            }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Accesos principales", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProjectAccessTile("Trabajadores", Icons.Outlined.Groups, Modifier.weight(1f)) { onWorkers(projectId) }
+            ProjectAccessTile("Gastos", Icons.Outlined.Payments, Modifier.weight(1f)) { onExpenses(projectId) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ProjectAccessTile("Materiales", Icons.Outlined.Inventory2, Modifier.weight(1f)) { onMaterials(projectId) }
+            ProjectAccessTile("Documentos", Icons.Outlined.Description, Modifier.weight(1f)) { onDocuments(projectId) }
+        }
+    }
+}
+
+@Composable
+private fun ProjectAccessTile(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier, onClick: () -> Unit) {
+    OutlinedCard(onClick = onClick, modifier = modifier.heightIn(min = 58.dp),
+        shape = RoundedCornerShape(12.dp)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }
@@ -167,18 +161,32 @@ fun ProjectWorkersAccessContent(projectId: Long, state: HomeWorkspaceState, onMa
 
 @Composable
 fun ProjectDocumentsAccessContent(projectId: Long, state: HomeWorkspaceState, storage: AttachmentStorage,
-    workspace: HomeWorkspaceViewModel, onOpenAttachment: (HomeAttachment) -> Unit, onBack: () -> Unit) {
+    workspace: HomeWorkspaceViewModel, companyName: String, onOpenAttachment: (HomeAttachment) -> Unit, onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("Volver al proyecto") }
         Text("Documentos del proyecto", style = MaterialTheme.typography.headlineSmall)
-        DocumentsCard("PROYECTO", projectId, state, storage, workspace, onOpenAttachment)
+        DocumentsCard("PROYECTO", projectId, state, storage, workspace, onOpenAttachment, extraActions = {
+            val saving by workspace.saving.collectAsState()
+            OutlinedButton(enabled = !saving, onClick = {
+                val snapshot = state
+                workspace.save({
+                    val path = storage.saveGenerated("informe_proyecto_$projectId", "pdf") { out ->
+                        writeProjectReport(snapshot, projectId, companyName, out)
+                    }
+                    val title = snapshot.projects.firstOrNull { it.id == projectId }?.titulo ?: "Proyecto"
+                    addAttachment(HomeAttachment(ownerKind = "PROYECTO", ownerId = projectId, type = "DOCUMENTO", category = "INFORME",
+                        name = "Informe de costes · $title · ${LocalDate.now()}", path = path, mimeType = "application/pdf",
+                        createdAt = LocalDate.now().toString()))
+                }) {}
+            }) { Text("Generar informe PDF") }
+        })
     }
 }
 
 /** Parte inferior de la ficha: mapa, fotos, materiales usados y documentos (PDF). */
 @Composable
 fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
-    companyName: String, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit,
+    companyName: String, templates: MessageTemplateStore, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit,
     onRegisterMaterial: (Long) -> Unit = {}, materialToStartUse: Long? = null, onMaterialUseFlowFinished: () -> Unit = {},
     onAddProjectMovement: (Long, Boolean) -> Unit = { _, _ -> }, onManageProjectWorkers: (Long) -> Unit = {}) {
     val owner = selection.kind.ownerKind()
@@ -187,34 +195,50 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
         saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (selection.kind == CatalogKind.PROJECTS) {
             state.projects.firstOrNull { it.id == selection.id }?.let { project ->
-                ProjectMapCard(project, onOpenMap) { onPickLocation(project.id) }
-                if (project.tipo == "PROYECTO") ProjectWorkersCard(project.id, state, onManageProjectWorkers)
-                ProjectFinanceCard(project.id, state, workspace, onAddProjectMovement)
-                MaterialUsageCard(project.id, state, workspace, onRegisterMaterial,
-                    materialToStartUse.takeIf { project.id == selection.id }, onMaterialUseFlowFinished)
-                PhotosCard(owner, project.id, state.attachments, storage, workspace, onOpenAttachment, "📷 Fotos del servicio y trabajos realizados")
+                var expanded by rememberSaveable(project.id) { mutableStateOf(false) }
+                LaunchedEffect(materialToStartUse) { if (materialToStartUse != null) expanded = true }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (expanded) "Otras funciones · Ocultar" else "Otras funciones · Mapa, fotos y resumen económico")
+                        }
+                        ProjectCommunication(project.id, state, templates)
+                        if (expanded) {
+                            ProjectMapCard(project, onOpenMap) { onPickLocation(project.id) }
+                            ProjectFinanceCard(project.id, state, workspace, onAddProjectMovement)
+                            if (project.tipo != "PROYECTO" || materialToStartUse != null) {
+                                MaterialUsageCard(project.id, state, workspace, onRegisterMaterial,
+                                    materialToStartUse, onMaterialUseFlowFinished)
+                            }
+                            PhotosCard(owner, project.id, state.attachments, storage, workspace, onOpenAttachment,
+                                "📷 Fotos del servicio y trabajos realizados")
+                        }
+                    }
+                }
             }
         }
         if (selection.kind == CatalogKind.EMPLOYEES || selection.kind == CatalogKind.SUBCONTRACTORS)
             WorkZonesCard(owner, selection.id, state, workspace)
         if (selection.kind == CatalogKind.MATERIALS) PhotosCard(owner, selection.id, state.attachments, storage, workspace, onOpenAttachment)
-        DocumentsCard(owner, selection.id, state, storage, workspace, onOpenAttachment, extraActions = {
-            if (selection.kind == CatalogKind.PROJECTS) {
-                val saving by workspace.saving.collectAsState()
-                OutlinedButton(enabled = !saving, onClick = {
-                    val snapshot = state
-                    workspace.save({
-                        val path = storage.saveGenerated("informe_proyecto_${selection.id}", "pdf") { out ->
-                            writeProjectReport(snapshot, selection.id, companyName, out)
-                        }
-                        val title = snapshot.projects.firstOrNull { it.id == selection.id }?.titulo ?: "Proyecto"
-                        addAttachment(HomeAttachment(ownerKind = owner, ownerId = selection.id, type = "DOCUMENTO", category = "INFORME",
-                            name = "Informe de costes · $title · ${LocalDate.now()}", path = path, mimeType = "application/pdf",
-                            createdAt = LocalDate.now().toString()))
-                    }) {}
-                }) { Text("Generar informe PDF") }
-            }
-        })
+        if (selection.kind != CatalogKind.PROJECTS ||
+            state.projects.firstOrNull { it.id == selection.id }?.tipo != "PROYECTO")
+            DocumentsCard(owner, selection.id, state, storage, workspace, onOpenAttachment, extraActions = {
+                if (selection.kind == CatalogKind.PROJECTS) {
+                    val saving by workspace.saving.collectAsState()
+                    OutlinedButton(enabled = !saving, onClick = {
+                        workspace.save({
+                            val path = storage.saveGenerated("informe_proyecto_${selection.id}", "pdf") { out ->
+                                writeProjectReport(state, selection.id, companyName, out)
+                            }
+                            val title = state.projects.firstOrNull { it.id == selection.id }?.titulo ?: "Servicio"
+                            addAttachment(HomeAttachment(ownerKind = owner, ownerId = selection.id, type = "DOCUMENTO", category = "INFORME",
+                                name = "Informe de costes · $title · ${LocalDate.now()}", path = path, mimeType = "application/pdf",
+                                createdAt = LocalDate.now().toString()))
+                        }) {}
+                    }) { Text("Generar informe PDF") }
+                }
+            })
     }
 }
 
@@ -254,7 +278,7 @@ private fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, works
             FinanceLine("Otros gastos", "${"%.2f".format(costs.otherExpenses)} €")
             FinanceLine("Costes registrados", "${"%.2f".format(costs.registeredExpenses)} €")
             FinanceLine("Resultado de gestión", "${"%+.2f".format(costs.result)} €", emphasized = true)
-            if (costs.income > 0) Text("El presupuesto no se suma a lo cobrado. Los cobros se registran por separado y reducen el pendiente.",
+            Text("El presupuesto acordado es la referencia de cobro. El pendiente resta los cobros; los costes se calculan por separado.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !saving, onClick = { onAddMovement(projectId, true) }, modifier = Modifier.weight(1f)) { Text("Añadir ingreso") }

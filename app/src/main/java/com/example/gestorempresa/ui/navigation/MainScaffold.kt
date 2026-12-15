@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -162,10 +163,11 @@ fun MainScaffold(
     Scaffold(
         bottomBar = {
             Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Surface(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
                     shape = RoundedCornerShape(30.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     tonalElevation = 3.dp,
@@ -266,13 +268,16 @@ fun MainScaffold(
                             val mensaje = if (DueDateNotifications.canNotify(context)) "Revisando vencimientos…" else "Activa las notificaciones de la app para recibir avisos"
                             Toast.makeText(context, mensaje, Toast.LENGTH_SHORT).show()
                         })
-                    SeccionPrincipal.PERFIL -> ProfileScreen(profileViewModel)
-                    SeccionPrincipal.AJUSTES -> SettingsScreen(
+                    SeccionPrincipal.PERFIL -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        ProfileScreen(profileViewModel, Modifier.widthIn(max = 760.dp).fillMaxSize())
+                    }
+                    SeccionPrincipal.AJUSTES -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { SettingsScreen(
                         viewModel = settingsViewModel,
                         onAbrirPerfil = { abrirEdicion = true; seccion = SeccionPrincipal.PERFIL },
                         onCerrarSesion = cerrarSesion,
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
                         seccionInicial = settingsSection
-                    )
+                    ) }
                 }
             }
         }

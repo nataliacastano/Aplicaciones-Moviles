@@ -276,7 +276,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 }
                 Text(if (type == "SERVICIO") "Servicio: actividad o trabajo concreto que realiza la empresa, como limpiar una peluquería cada semana." else "Proyecto: conjunto de trabajos relacionados que se desarrollan durante un periodo, como la reforma integral de un local.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
-                if (type == "PROYECTO") EntryField("Cliente (opcional)", client, { client = it }, !saving)
+                WorkClientField(client, { client = it }, !saving, state.projects.map { it.clienteNombre })
                 AddressAutocompleteField(location, { typed ->
                     location = typed
                     locationLatitude = null
@@ -348,7 +348,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                             if (title.isBlank() || location.isBlank()) error = "Completa el nombre y la ubicación."
                             else if (!validDate(date) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < date))) error = "Revisa las fechas; el fin no puede ser anterior al inicio."
                             else vm.save({ addProject(UnidadTrabajoEntity(titulo = title.trim(), tipo = type,
-                                clienteNombre = if (type == "PROYECTO") client.trim() else "", direccionUbicacion = location.trim(), fechaInicio = date,
+                                clienteNombre = client.trim(), direccionUbicacion = location.trim(), fechaInicio = date,
                                 fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
                                 latitud = locationLatitude, longitud = locationLongitude)) }, ::finishBasicEntry)
                         }
@@ -420,6 +420,26 @@ internal fun ClassificationSurface(title: String, content: @Composable ColumnSco
 }
 
 /** Editable catalog field: existing local values are searchable and new values remain allowed. */
+@Composable
+internal fun WorkClientField(value: String, onChange: (String) -> Unit, enabled: Boolean, clients: List<String>) {
+    var expanded by remember { mutableStateOf(false) }
+    val options = remember(clients, value) {
+        clients.map(String::trim).filter(String::isNotBlank).distinctBy { it.normalizedSearch() }
+            .filter { value.isBlank() || it.normalizedSearch().contains(value.normalizedSearch()) }.take(12)
+    }
+    Box {
+        OutlinedTextField(value, { onChange(it); expanded = true }, label = { Text("Cliente (opcional)") },
+            enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            supportingText = { Text("Cliente propio de este registro, si corresponde.") })
+        DropdownMenu(expanded = expanded && options.isNotEmpty(), onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp)) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { onChange(option); expanded = false })
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SavedCatalogTextField(
     label: String,

@@ -34,3 +34,13 @@ firebase-center.log
 .externalNativeBuild
 .cxx
 local.properties
+
+# Firmas y archivos generados locales
+*.jks
+*.keystore
+*.apk
+*.aab
+**/build/
+tools/quick-registration-poc/.firebase-*/
+tools/quick-registration-poc/.firebase-*.json
+/firebase-phase3-test.json

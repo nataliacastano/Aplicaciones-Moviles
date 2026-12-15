@@ -44,11 +44,12 @@ fun LocationPickerContent(title: String, initialAddress: String, initialPoint: P
     var reverseState by remember { mutableStateOf<String?>(null) }
     var warning by remember { mutableStateOf<LocationConsistency?>(null) }
     var focus by remember { mutableIntStateOf(0) }
-    val addressPoint = if (addressLat != null && addressLon != null) addressLat!! to addressLon!! else null
-    val marker = if (markerLat != null && markerLon != null) markerLat!! to markerLon!! else null
+    val addressPoint = if (hasValidCoordinates(addressLat, addressLon)) addressLat!! to addressLon!! else null
+    val marker = if (hasValidCoordinates(markerLat, markerLon)) markerLat!! to markerLon!! else null
     val consistency = checkLocationConsistency(addressPoint, marker)
 
     fun useSuggestion(s: AddressSuggestion) {
+        if (!hasValidCoordinates(s.latitude, s.longitude)) return
         address = s.fullAddress; details = s
         addressLat = s.latitude; addressLon = s.longitude
         markerLat = s.latitude; markerLon = s.longitude
@@ -60,7 +61,8 @@ fun LocationPickerContent(title: String, initialAddress: String, initialPoint: P
     }
 
     Column(Modifier.fillMaxSize()) {
-        Column(Modifier.padding(16.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.align(androidx.compose.ui.Alignment.CenterHorizontally).widthIn(max = 760.dp).fillMaxWidth()
+            .padding(16.dp).heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onCancel, enabled = !saving) { Text("Volver") }
             Text(title, style = MaterialTheme.typography.titleLarge)
             AddressAutocompleteField(address, { typed ->
