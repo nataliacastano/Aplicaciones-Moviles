@@ -70,7 +70,8 @@ import kotlinx.coroutines.launch
             else state.subcontractors.filter { it.activo }.map { it.id to it.nombreComercial }
         val titles = mapOf("subcontractor-new" to "Alta de subcontratado", "supplier-new" to "Nuevo proveedor", "material-new" to "Nuevo material",
             "assignment" to "Asignar una zona laboral", "obligation-new" to "Registrar aviso o vencimiento", "task-new" to "Nueva tarea")
-        Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 TextButton(onClick = ::finishNewRecord, enabled = !saving) { Text("Volver") }
                 if (BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED) IconButton(onClick = onQuickRegistration, enabled = !saving) {
@@ -220,6 +221,7 @@ import kotlinx.coroutines.launch
                     }
                 }
             }) { Text(if (saving) "Guardando…" else "Guardar") }
+        }
         }
     }
 }

@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.dp
 internal fun AuthLayout(title: String, description: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(color = MaterialTheme.colorScheme.background) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            val wide = maxWidth >= 840.dp
+            // En horizontal con teclado, priorizamos siempre el formulario.
+            val wide = maxWidth >= 1000.dp && maxHeight >= 600.dp
+            val availableHeight = maxHeight
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 if (wide) Surface(Modifier.weight(1f).fillMaxHeight(), color = MaterialTheme.colorScheme.primaryContainer) {
                     Column(Modifier.padding(48.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
@@ -34,14 +36,16 @@ internal fun AuthLayout(title: String, description: String, content: @Composable
                     }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
                     Column(
-                        Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = availableHeight).padding(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)
                     ) {
                         if (!wide) Text("GESTOR EMPRESA", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                         Text(title, style = MaterialTheme.typography.headlineMedium)
                         Text(description, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         content()
+                    }
                     }
                 }
             }
