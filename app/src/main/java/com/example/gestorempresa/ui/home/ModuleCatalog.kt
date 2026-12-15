@@ -2,12 +2,24 @@ package com.example.gestorempresa.ui.home
 
 import java.text.Normalizer
 import java.util.Locale
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.mapSaver
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 
 enum class CatalogKind(val title: String, val newRoute: String) {
     EMPLOYEES("Empleados", "employee-new"), SUBCONTRACTORS("Subcontratación", "subcontractor-new"),
     PROJECTS("Servicios y proyectos", "project-new"), SUPPLIERS("Proveedores", "supplier-new"), MATERIALS("Materiales", "material-new")
 }
 data class CatalogSelection(val kind: CatalogKind, val id: Long)
+val CatalogSelectionSaver: Saver<MutableState<CatalogSelection?>, Any> = mapSaver(
+    save = { state -> state.value?.let { mapOf("kind" to it.kind.name, "id" to it.id) } ?: emptyMap() },
+    restore = { values ->
+        val kind = (values["kind"] as? String)?.let { name -> CatalogKind.entries.firstOrNull { it.name == name } }
+        val id = (values["id"] as? Number)?.toLong()
+        mutableStateOf(if (kind != null && id != null) CatalogSelection(kind, id) else null)
+    }
+)
 data class CatalogRow(
     val id: Long, val title: String, val subtitle: String, val searchText: String,
     val trade: String = "", val type: String = "", val status: String = "",
@@ -53,10 +65,14 @@ fun HomeWorkspaceState.catalog(kind: CatalogKind): List<CatalogRow> {
             CatalogRow(s.id, s.nombreComercial, "${s.oficio} · ${s.personaContacto}", "${s.email} ${s.telefono} $z",
                 trade = s.oficio, type = "SUBCONTRATADO", status = if (s.activo) "ACTIVO" else "INACTIVO", zone = z, projectIds = assigned("SUBCONTRATADO", s.id), photoPath = s.fotoUrl)
         }
-        CatalogKind.PROJECTS -> projects.map { p -> CatalogRow(p.id, p.titulo, "${p.clienteNombre.ifBlank { "Sin cliente" }} · ${p.direccionUbicacion}",
+        CatalogKind.PROJECTS -> {
+            val photos = attachments.asSequence().filter { it.ownerKind == "PROYECTO" && it.type == "FOTO" }
+                .groupBy { it.ownerId }
+            projects.map { p -> CatalogRow(p.id, p.titulo, p.direccionUbicacion.ifBlank { "Sin ubicación" },
             "${p.tipo} ${p.estado} ${p.fechaInicio} ${p.fechaFin.orEmpty()}", type = p.tipo, status = p.estado,
             zone = p.direccionUbicacion, startDate = p.fechaInicio, endDate = p.fechaFin,
-            photoPath = attachments.firstOrNull { it.ownerKind == "PROYECTO" && it.ownerId == p.id && it.type == "FOTO" && it.category == "PORTADA" }?.path) }
+            photoPath = photos[p.id]?.let { list -> (list.firstOrNull { it.category == "PORTADA" } ?: list.firstOrNull())?.path }) }
+        }
         CatalogKind.SUPPLIERS -> suppliers.map { s -> CatalogRow(s.id, s.nombreEmpresa, s.personaContacto, "${s.cif} ${s.telefono} ${s.email}") }
         CatalogKind.MATERIALS -> materials.map { m ->
             val supplier = suppliers.firstOrNull { it.id == m.proveedorId }?.nombreEmpresa ?: "Proveedor no disponible"

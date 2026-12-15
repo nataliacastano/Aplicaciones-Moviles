@@ -1,6 +1,8 @@
 package com.example.gestorempresa.ui.home
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -110,7 +112,8 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
         pendingConflictRetry = { vm.save({ updateMaterialFromEdit(base, updated, overwrite = true) }, onBack) }
         vm.save({ updateMaterialFromEdit(base, updated) }, onBack)
     }
-    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.TopCenter) {
+    Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack, enabled = !saving) { Text("Volver sin guardar") }
         Text(screenTitle, style = MaterialTheme.typography.headlineMedium)
         if (!recordExists) Text("No se encuentra este registro.", color = MaterialTheme.colorScheme.error)
@@ -242,5 +245,6 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 CatalogKind.EMPLOYEES -> Unit
             }
         }) { Text(if (saving) "Guardando…" else "Guardar cambios") }
+    }
     }
 }

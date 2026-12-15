@@ -8,7 +8,7 @@ import com.example.gestorempresa.ui.advanced.stats.projectCosts
 import com.example.gestorempresa.ui.advanced.map.MapAddress
 
 data class DetailField(val label: String, val value: String, val related: CatalogSelection? = null, val address: MapAddress? = null)
-data class DetailSection(val title: String, val fields: List<DetailField>)
+data class DetailSection(val title: String, val fields: List<DetailField>, val collapsedInitially: Boolean = false)
 data class DetailContent(val title: String, val subtitle: String, val sections: List<DetailSection>)
 
 /** Prepara la ficha desde el estado observable compartido del módulo de listados. */
@@ -72,20 +72,29 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
         val suppliers = state.materialUses.filter { it.unidadTrabajoId == id }
             .mapNotNull { use -> state.materials.firstOrNull { it.id == use.materialId }?.proveedorId }.distinct()
             .mapNotNull { supplierId -> state.suppliers.firstOrNull { it.id == supplierId } }
+        val budget = state.projectBudgets.firstOrNull { it.projectId == id }
+        val data = buildList {
+            project.clienteNombre.takeIf(String::isNotBlank)?.let { add(DetailField("Cliente", it)) }
+            project.direccionUbicacion.takeIf(String::isNotBlank)?.let { address ->
+                add(DetailField("Ubicación", address, address = MapAddress(address, project.latitud, project.longitud, project.titulo)))
+            }
+            project.fechaInicio.takeIf(String::isNotBlank)?.let { add(DetailField("Inicio", it)) }
+            project.fechaFin?.takeIf(String::isNotBlank)?.let { add(DetailField("Finalización prevista", it)) }
+            budget?.let { add(DetailField("Presupuesto acordado", "${"%.2f".format(it.amountCents / 100.0)} €")) }
+        }
+        val isProject = project.tipo == "PROYECTO"
         return DetailContent(project.titulo, "${project.tipo} · ${project.estado}", listOf(
-            DetailSection(if (project.tipo == "PROYECTO") "Datos del proyecto" else "Datos del servicio", listOf(DetailField("Cliente", project.clienteNombre.ifBlank { "Sin cliente asociado" }), DetailField("Ubicación", project.direccionUbicacion,
-                address = project.direccionUbicacion.takeIf { it.isNotBlank() }?.let { MapAddress(it, project.latitud, project.longitud, project.titulo) }),
-                DetailField("Fecha de inicio", project.fechaInicio), DetailField("Finalización prevista", project.fechaFin ?: "Sin fecha prevista"))),
+            DetailSection("Datos", data.ifEmpty { listOf(DetailField("Información", "Todavía no hay datos adicionales.")) }),
             DetailSection("Equipo asignado", assignments.map { a -> DetailField(state.workerName(a.workerKind, a.workerId), a.workerKind) }
-                .ifEmpty { listOf(DetailField("Asignaciones", "Sin trabajadores asignados")) }),
+                .ifEmpty { listOf(DetailField("Asignaciones", "Sin trabajadores asignados")) }, collapsedInitially = isProject),
             DetailSection("Horas registradas", hours.map { h -> DetailField(h.fecha,
                 "${state.workerName(if (h.empleadoId != null) "EMPLEADO" else "SUBCONTRATADO", h.empleadoId ?: h.subcontratadoId ?: 0)} · ${h.horasTrabajadas} h · ${"%.2f".format(h.costeHoraAplicado)} €/h") }
-                .ifEmpty { listOf(DetailField("Horas", "Todavía no hay horas registradas")) }),
+                .ifEmpty { listOf(DetailField("Horas", "Todavía no hay horas registradas")) }, collapsedInitially = true),
             DetailSection("Movimientos económicos", movements.map { m -> DetailField(m.date,
                 "${m.concept} · ${if (m.income) "Ingreso" else "Gasto · ${m.category}"} · ${"%.2f".format(m.amountCents / 100.0)} €") }
-                .ifEmpty { listOf(DetailField("Movimientos", "No hay ingresos o gastos registrados")) }),
+                .ifEmpty { listOf(DetailField("Movimientos", "No hay ingresos o gastos registrados")) }, collapsedInitially = true),
             DetailSection("Proveedores relacionados", suppliers.map { DetailField(it.nombreEmpresa, it.personaContacto.ifBlank { it.telefono },
-                CatalogSelection(CatalogKind.SUPPLIERS, it.id)) }.ifEmpty { listOf(DetailField("Proveedores", "Sin materiales registrados")) }),
+                CatalogSelection(CatalogKind.SUPPLIERS, it.id)) }.ifEmpty { listOf(DetailField("Proveedores", "Sin materiales registrados")) }, collapsedInitially = true),
             DetailSection("Costes", listOf(DetailField("Personal", "${"%.2f".format(costs.personnel)} €"),
                 DetailField("Materiales", "${"%.2f".format(costs.materials)} €"),
                 DetailField("Otros gastos (sin personal ni materiales)", "${"%.2f".format(costs.otherExpenses)} €"),
@@ -94,7 +103,7 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
                 DetailField("Gastos registrados", "${"%.2f".format(costs.registeredExpenses)} €"),
                 DetailField("Resultado (ingresos − gastos registrados)", "${"%+.2f".format(costs.result)} €"),
                 DetailField("Margen estimado (ingresos − coste estimado)", "${"%+.2f".format(costs.estimatedMargin)} €"),
-                DetailField("Saldo de movimientos", "${"%.2f".format(movements.sumOf { if (it.income) it.amountCents else -it.amountCents } / 100.0)} €")))
+                DetailField("Saldo de movimientos", "${"%.2f".format(movements.sumOf { if (it.income) it.amountCents else -it.amountCents } / 100.0)} €")), collapsedInitially = true)
         ))
     }
 
