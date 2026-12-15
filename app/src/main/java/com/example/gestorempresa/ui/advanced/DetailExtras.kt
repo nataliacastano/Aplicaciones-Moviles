@@ -22,6 +22,7 @@ import com.example.gestorempresa.data.local.entities.ConsumoMaterialEntity
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.ui.advanced.communication.ContactCard
 import com.example.gestorempresa.ui.advanced.communication.ContactInfo
+import com.example.gestorempresa.ui.advanced.communication.ProjectCommunication
 import com.example.gestorempresa.ui.advanced.communication.MessageTemplateStore
 import com.example.gestorempresa.ui.advanced.documents.DocumentsCard
 import com.example.gestorempresa.ui.advanced.forms.DateField
@@ -185,7 +186,7 @@ fun ProjectDocumentsAccessContent(projectId: Long, state: HomeWorkspaceState, st
 /** Parte inferior de la ficha: mapa, fotos, materiales usados y documentos (PDF). */
 @Composable
 fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
-    companyName: String, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit,
+    companyName: String, templates: MessageTemplateStore, onOpenAttachment: (HomeAttachment) -> Unit, onOpenMap: () -> Unit, onPickLocation: (Long) -> Unit,
     onRegisterMaterial: (Long) -> Unit = {}, materialToStartUse: Long? = null, onMaterialUseFlowFinished: () -> Unit = {},
     onAddProjectMovement: (Long, Boolean) -> Unit = { _, _ -> }, onManageProjectWorkers: (Long) -> Unit = {}) {
     val owner = selection.kind.ownerKind()
@@ -202,6 +203,7 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
                         TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
                             Text(if (expanded) "Otras funciones · Ocultar" else "Otras funciones · Mapa, fotos y resumen económico")
                         }
+                        ProjectCommunication(project.id, state, templates)
                         if (expanded) {
                             ProjectMapCard(project, onOpenMap) { onPickLocation(project.id) }
                             ProjectFinanceCard(project.id, state, workspace, onAddProjectMovement)

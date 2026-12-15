@@ -410,7 +410,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         })
                                 },
                                 footer = {
-                                AdvancedDetailFooter(detail, state, workspace, storage, session.empresa.nombre,
+                                AdvancedDetailFooter(detail, state, workspace, storage, session.empresa.nombre, templates,
                                         onOpenAttachment = { viewingAttachmentId = it.id },
                                         onOpenMap = { mapReturnDetail = detail; navigate("map") },
                                         onPickLocation = { pickingLocationId = it },
@@ -485,7 +485,9 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             )
                                 }
                             }
-                            destination == "messaging" -> MessagingScreen(state, templates) { navigate("home") }
+                            destination == "messaging" -> formStateHolder.SaveableStateProvider("messaging-$companyId") {
+                                MessagingScreen(state, templates, onCreateService = { navigate("project-new") }) { goBack() }
+                            }
                             destination == "map" -> ProjectsMapScreen(state,
                                 onOpenProject = { selectedDetail = CatalogSelection(CatalogKind.PROJECTS, it) },
                                 onPickLocation = { pickingLocationId = it })

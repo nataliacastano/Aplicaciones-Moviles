@@ -55,7 +55,7 @@ fun MessageFieldEditor(key: String, value: String, onChange: (String) -> Unit, c
         key in timeKeys -> TimeField(placeholderLabel(key), value, onChange, required = true, showErrors = showErrors,
             extraError = error?.takeIf { key == "HORA_FIN" && timeError(value, true) == null })
         key == "FECHA" -> DateField("Fecha", value, onChange, required = true, showErrors = showErrors)
-        key == "DOCUMENTO" -> DocumentTypeField(value, onChange)
+        key == "DOCUMENTO" -> DocumentTypeField(value, onChange, contact.kind == "EMPLEADO")
         else -> OutlinedTextField(value, onChange, label = { Text(placeholderLabel(key)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
 }
@@ -92,14 +92,14 @@ fun PlaceField(value: String, onChange: (String) -> Unit, contact: ContactInfo, 
 
 /** Tipo de documento: Contrato, Certificado, Formación, Reconocimiento médico, Otro… o uno escrito a mano. */
 @Composable
-fun DocumentTypeField(value: String, onChange: (String) -> Unit) {
+fun DocumentTypeField(value: String, onChange: (String) -> Unit, individual: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
     Column {
         OutlinedTextField(value, onChange, label = { Text("Documento") }, modifier = Modifier.fillMaxWidth(),
             supportingText = { Text("Elige un tipo o escribe uno personalizado.") },
             trailingIcon = { TextButton(onClick = { expanded = true }) { Text("Tipo") } })
         DropdownMenu(expanded, { expanded = false }) {
-            messageDocumentTypes.forEach { type -> DropdownMenuItem(text = { Text(type) }, onClick = { onChange(type.lowercase()); expanded = false }) }
+            messageDocumentTypes.filterNot { !individual && it == "Reconocimiento médico" }.forEach { type -> DropdownMenuItem(text = { Text(type) }, onClick = { onChange(type.lowercase()); expanded = false }) }
             DropdownMenuItem(text = { Text("✏️ Escribir otro tipo") }, onClick = { onChange(""); expanded = false })
         }
     }
