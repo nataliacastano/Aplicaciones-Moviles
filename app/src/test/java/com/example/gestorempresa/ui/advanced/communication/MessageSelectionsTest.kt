@@ -33,7 +33,7 @@ class MessageSelectionsTest {
             UnidadTrabajoEntity(2, "Reforma", "PROYECTO", "", "", fechaInicio = "2026-01-01"),
             UnidadTrabajoEntity(3, "Pintura", "SERVICIO", "", "", fechaInicio = "2026-01-01")))
         assertEquals(listOf(1L, 3L), availableMessageServices(state, null).map { it.first })
-        assertTrue(availableMessageServices(state, 2).isEmpty())
+        assertEquals(listOf(1L, 3L), availableMessageServices(state, 2).map { it.first })
         assertEquals(listOf(1L), availableMessageServices(state, 1).map { it.first })
         val titles = templatesForRecipient("SUBCONTRATADO").map { it.title }
         assertFalse("Reconocimiento médico" in titles)

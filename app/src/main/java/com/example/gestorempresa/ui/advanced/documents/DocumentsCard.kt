@@ -13,6 +13,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.media.AttachmentStorage
+import com.example.gestorempresa.data.media.attachmentAvailability
+import com.example.gestorempresa.data.media.attachmentAvailabilityLabel
+import com.example.gestorempresa.data.media.AttachmentAvailability
 import com.example.gestorempresa.data.media.PdfCheck
 import com.example.gestorempresa.data.media.checkDocument
 import androidx.compose.ui.platform.LocalContext
@@ -64,6 +67,10 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
     var pendingName by rememberSaveable { mutableStateOf("") }
     var pendingMime by rememberSaveable { mutableStateOf("") }
     var replacingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var replacementUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var replacementId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var replacementName by rememberSaveable { mutableStateOf("") }
+    var replacementMime by rememberSaveable { mutableStateOf("") }
     var scanning by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var pickError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<HomeAttachment?>(null) }
@@ -76,13 +83,15 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
                 is PdfCheck.Invalid -> { pickError = check.reason; replacingId = null }
                 is PdfCheck.Valid -> {
                     val target = documents.firstOrNull { it.id == replacingId }
+                    if (replacingId != null && target == null) {
+                        replacingId = null; pickError = "El documento ya no está en esta ficha."; return@launch
+                    }
                     replacingId = null
-                    if (target != null) workspace.save({
-                        val stored = storage.importUri(uri, ownerKind.lowercase()).copy(mimeType = check.mimeType)
-                        try { updateAttachmentFile(target.id, stored.path, check.mimeType, check.fileName) } catch (e: Exception) { storage.delete(stored.path); throw e }
-                        storage.delete(target.path)
-                    }) {}
-                    else {
+                    if (target != null) {
+                        runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        replacementId = target.id; replacementUri = uri.toString()
+                        replacementName = check.fileName; replacementMime = check.mimeType
+                    } else {
                         try { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) { }
                         pendingName = check.fileName; pendingMime = check.mimeType; pendingUri = uri.toString()
                     }
@@ -111,6 +120,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
                         }
                         Column(Modifier.weight(1f)) {
                             Text(doc.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(attachmentAvailabilityLabel(attachmentAvailability(doc.path, storage.folder)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             if (doc.description.isNotBlank()) Text(doc.description, style = MaterialTheme.typography.bodySmall)
                             Text(categoryLabel(doc.category) + (doc.expiresAt?.let { if (expired) " · Caducado: $it" else " · Caduca: $it" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall,
@@ -119,7 +129,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = { onOpen(doc) }) { Text("Ver") }
-                        TextButton(enabled = !saving, onClick = { replacingId = doc.id; picker.launch(mimeTypes) }) { Text("Sustituir") }
+                        TextButton(enabled = !saving, onClick = { replacingId = doc.id; picker.launch(mimeTypes) }) { Text(if (attachmentAvailability(doc.path, storage.folder) == AttachmentAvailability.LOCAL) "Sustituir" else "Seleccionar copia") }
                         TextButton(enabled = !saving, onClick = { deleting = doc }) { Text("Borrar") }
                     }
                 }
@@ -155,11 +165,35 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
             }) { pendingUri = null; pendingName = ""; pendingMime = "" }
         }
     }
+    replacementUri?.let { uri ->
+        val target = documents.firstOrNull { it.id == replacementId }
+        fun cancelReplacement() {
+            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            replacementUri = null; replacementId = null; replacementName = ""; replacementMime = ""
+        }
+        AlertDialog(onDismissRequest = { if (!saving) cancelReplacement() },
+            title = { Text("Confirmar copia del documento") },
+            text = { Text(if (target == null) "El documento original ya no está en esta ficha." else
+                "Asociar «$replacementName» a «" + target.name + "» en esta ficha. Se conservará cualquier copia anterior.") },
+            confirmButton = { Button(enabled = !saving && target != null, onClick = {
+                if (target != null) workspace.save({
+                    val checked = checkDocument(context, Uri.parse(uri))
+                    require(checked is PdfCheck.Valid && checked.fileName == replacementName && checked.mimeType == replacementMime) {
+                        "El archivo seleccionado ya no es válido."
+                    }
+                    val stored = storage.importUri(Uri.parse(uri), ownerKind.lowercase())
+                    try { updateAttachmentFile(target.id, stored.path, replacementMime, replacementName) }
+                    catch (e: Exception) { storage.delete(stored.path); throw e }
+                }) { cancelReplacement() }
+            }) { Text("Confirmar") } },
+            dismissButton = { TextButton(enabled = !saving, onClick = { cancelReplacement() }) { Text("Cancelar") } })
+    }
+
     deleting?.let { doc ->
         AlertDialog(onDismissRequest = { deleting = null }, title = { Text("¿Borrar ${doc.name}?") },
             text = { Text("El documento se eliminará de este dispositivo. Esta acción no se puede deshacer.") },
             confirmButton = { Button(onClick = {
-                workspace.save({ deleteAttachment(doc.id); storage.delete(doc.path) }) { deleting = null }
+                workspace.save({ deleteAttachment(doc.id); if (attachmentsUsingPath(doc.path) == 0) storage.delete(doc.path) }) { deleting = null }
             }) { Text("Borrar") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } })
     }

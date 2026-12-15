@@ -68,7 +68,7 @@ class QuickRegistrationRoomImporter @Inject constructor() {
                     if (end != null && end < start) invalid("La fecha prevista no puede ser anterior a la fecha de inicio.")
                     val service = submission.kind == QuickRegistrationKind.SERVICE
                     addProjectOnce(dao, UnidadTrabajoEntity(id = recordId, titulo = values.required("nombre"), tipo = if (service) "SERVICIO" else "PROYECTO",
-                        clienteNombre = if (service) "" else values.optional("cliente"), direccionUbicacion = values.required("ubicacion"),
+                        clienteNombre = values.optional("cliente"), direccionUbicacion = values.required("ubicacion"),
                         fechaInicio = start.toString(), fechaFin = end?.toString()))
                 }
             }

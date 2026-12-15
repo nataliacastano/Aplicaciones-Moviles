@@ -63,6 +63,45 @@ class AttachmentStorage(context: Context, companyId: Long) {
         StoredFile(target.absolutePath, name.substringBeforeLast('.').ifBlank { name }, mime)
     }
 
+    /** Copia una imagen seleccionada sin confiar en su nombre ni sobrescribir archivos. */
+    suspend fun importImageCopy(uri: Uri): StoredFile = withContext(Dispatchers.IO) {
+        val resolver = appContext.contentResolver
+        val target = newFile("foto", "img")
+        try {
+            val input = resolver.openInputStream(uri) ?: error("No se puede abrir la imagen.")
+            input.use { source -> target.outputStream().use { output ->
+                val buffer = ByteArray(8192)
+                var total = 0L
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= MAX_PDF_BYTES) { "La imagen supera el límite de 20 MB." }
+                    output.write(buffer, 0, count)
+                }
+            } }
+            val header = target.inputStream().use { input ->
+                val bytes = ByteArray(16)
+                val count = input.read(bytes)
+                bytes.copyOf(maxOf(count, 0))
+            }
+            require(hasSupportedImageHeader(header)) { "El archivo no contiene una imagen compatible." }
+            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeFile(target.path, bounds)
+            require(bounds.outWidth > 0 && bounds.outHeight > 0) { "El archivo no es una imagen válida." }
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1024) sample *= 2
+            val decoded = android.graphics.BitmapFactory.decodeFile(target.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+            requireNotNull(decoded) { "La imagen está dañada o no se puede abrir." }.recycle()
+            val mime = bounds.outMimeType ?: "image/jpeg"
+            val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "img"
+            val renamed = newFile("foto", extension)
+            try { target.copyTo(renamed, overwrite = true) } catch (e: Exception) { renamed.delete(); throw e }
+            target.delete()
+            StoredFile(renamed.absolutePath, renamed.name, mime)
+        } catch (e: Exception) { target.delete(); throw e }
+    }
+
     /** Guarda un archivo generado por la app (por ejemplo, un informe PDF). */
     suspend fun saveGenerated(prefix: String, extension: String, write: (OutputStream) -> Unit): String = withContext(Dispatchers.IO) {
         val target = newFile(prefix, extension)
@@ -121,6 +160,18 @@ class AttachmentStorage(context: Context, companyId: Long) {
     private fun newFile(prefix: String, extension: String): File {
         folder.mkdirs()
         val safePrefix = prefix.replace(Regex("[^A-Za-z0-9_-]"), "_")
-        return File(folder, "${safePrefix}_${System.currentTimeMillis()}_${(1000..9999).random()}.$extension")
+        val safeExtension = extension.lowercase().filter { it.isLetterOrDigit() }.take(12).ifBlank { "bin" }
+        return File.createTempFile("adj_${safePrefix.take(48)}_", ".$safeExtension", folder)
     }
+}
+
+/** Firmas de formatos de imagen admitidos por Android. La decodificación se valida después. */
+internal fun hasSupportedImageHeader(bytes: ByteArray): Boolean {
+    fun matches(offset: Int, signature: ByteArray): Boolean =
+        bytes.size >= offset + signature.size && signature.indices.all { bytes[offset + it] == signature[it] }
+    fun ascii(offset: Int, value: String) = matches(offset, value.toByteArray(Charsets.US_ASCII))
+    return matches(0, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())) ||
+        matches(0, byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) ||
+        (ascii(0, "RIFF") && ascii(8, "WEBP")) || ascii(0, "GIF87a") || ascii(0, "GIF89a") ||
+        ascii(0, "BM") || (ascii(4, "ftyp") && listOf("heic", "heix", "hevc", "hevx", "mif1", "avif", "avis").any { ascii(8, it) })
 }

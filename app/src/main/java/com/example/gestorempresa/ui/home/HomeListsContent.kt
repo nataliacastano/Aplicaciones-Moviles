@@ -578,7 +578,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onBack = { goBack() })
                             destination in listOf("employee-new", "employee-edit", "project-new", "daily") ->
                                 formStateHolder.SaveableStateProvider(destination) {
-                                    HomeEntryForm(destination, workspace, state, onBack = { goBack() },
+                                    HomeEntryForm(destination, workspace, state, onBack = {
+                                        // Al salir, el borrador anterior no debe reaparecer al editar otra vez.
+                                        formStateHolder.removeState(destination); goBack()
+                                    },
                                         onQuickRegistration = { openQuickRegistration() },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
                                         storage = storage,

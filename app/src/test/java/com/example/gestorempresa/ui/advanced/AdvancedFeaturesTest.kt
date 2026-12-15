@@ -218,6 +218,21 @@ class EconomyTest {
         assertEquals(800.0, month.result, 0.001)
     }
 
+    @Test fun budgetsStaySeparatePerWorkAndOnlyIncomeReducesPending() {
+        val state = HomeWorkspaceState(projects = listOf(project, project.copy(id = 2)),
+            projectBudgets = listOf(com.example.gestorempresa.data.local.HomeProjectBudget(1, 100_000),
+                com.example.gestorempresa.data.local.HomeProjectBudget(2, 20_000)),
+            movements = listOf(
+                HomeMovement(projectId = 1, concept = "Cobro", amountCents = 40_000, income = true, date = "2026-11-15", category = "INGRESO"),
+                HomeMovement(projectId = 1, concept = "Gasto", amountCents = 10_000, income = false, date = "2026-11-16", category = "OTROS"),
+                HomeMovement(projectId = 2, concept = "Otro cobro", amountCents = 25_000, income = true, date = "2026-11-17", category = "INGRESO")))
+        val first = state.projectCosts(1)
+        assertEquals(600.0, first.pendingIncome!!, 0.001)
+        assertEquals(300.0, first.result, 0.001)
+        assertEquals(0.0, state.projectCosts(2).pendingIncome!!, 0.001)
+        assertEquals(1000.0, first.budget!!, 0.001)
+    }
+
     @Test fun agreedBudgetIsNotIncomeAndOperationalCostsAreCountedOnce() {
         val state = HomeWorkspaceState(projects = listOf(project),
             projectBudgets = listOf(com.example.gestorempresa.data.local.HomeProjectBudget(1, 100_000)),

@@ -48,7 +48,7 @@ class QuickRegistrationRoomImporterTest {
                 "nombreEmpresa" to " Suministros ficticios ", "cif" to " CIF-FICTICIO ", "telefono" to "+34912345678",
                 "email" to " supplier@example.test ", "personaContacto" to " Contacto Dos ")),
             submission("material", QuickRegistrationKind.MATERIAL, mapOf("proveedorId" to supplierId.toString(), "nombreMaterial" to "Pintura", "unidadMedida" to "litro", "precioUnitario" to 12.5)),
-            submission("service", QuickRegistrationKind.SERVICE, mapOf("nombre" to "Limpieza semanal", "ubicacion" to "Murcia", "fechaInicio" to "2026-12-09", "fechaFin" to "2027-01-09")),
+            submission("service", QuickRegistrationKind.SERVICE, mapOf("nombre" to "Limpieza semanal", "ubicacion" to "Murcia", "fechaInicio" to "2026-12-09", "fechaFin" to "2027-01-09", "cliente" to "Cliente servicio")),
             submission("project", QuickRegistrationKind.PROJECT, mapOf("nombre" to "Reforma ficticia", "ubicacion" to "Murcia", "fechaInicio" to "2026-12-09", "fechaFin" to "2027-02-09", "cliente" to "Cliente ficticio"))
         )
 
@@ -92,7 +92,7 @@ class QuickRegistrationRoomImporterTest {
             assertEquals("Murcia", projects.single { it.tipo == "SERVICIO" }.direccionUbicacion)
             assertEquals("2026-12-09", projects.single { it.tipo == "SERVICIO" }.fechaInicio)
             assertEquals("2027-01-09", projects.single { it.tipo == "SERVICIO" }.fechaFin)
-            assertEquals("", projects.single { it.tipo == "SERVICIO" }.clienteNombre)
+            assertEquals("Cliente servicio", projects.single { it.tipo == "SERVICIO" }.clienteNombre)
             assertEquals("Reforma ficticia", projects.single { it.tipo == "PROYECTO" }.titulo)
             assertEquals("Murcia", projects.single { it.tipo == "PROYECTO" }.direccionUbicacion)
             assertEquals("2026-12-09", projects.single { it.tipo == "PROYECTO" }.fechaInicio)

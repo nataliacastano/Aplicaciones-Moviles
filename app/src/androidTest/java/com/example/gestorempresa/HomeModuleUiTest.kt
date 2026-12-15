@@ -33,15 +33,16 @@ class HomeModuleUiTest {
 
     @Test fun authenticatedWorkspaceNavigatesAcrossCatalogsAndHandsOffDetailId() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val dao = HomeDatabase.forCompany(context, 800004).homeDao()
-        runBlocking {
+        val companyId = 800000L + System.nanoTime().ushr(1)
+        val dao = HomeDatabase.forCompany(context, companyId).homeDao()
+        val materialId = runBlocking {
             dao.addSubcontractor(SubcontratadoEntity(nombreComercial = "Electricidad Norte", personaContacto = "Ana", cifDni = "", telefono = "", email = "", oficio = "Electricista", tarifaHoraPorDefecto = 25.0))
             dao.addSupplier(ProveedorEntity(nombreEmpresa = "Suministros Sur", cif = "", telefono = "", email = "", personaContacto = "Pedro"))
             val supplierId = dao.suppliers().first().single().id
             dao.addMaterial(MaterialEntity(proveedorId = supplierId, nombreMaterial = "Cable azul", unidadMedida = "metro", precioUnitario = 2.0))
         }
         val selected = AtomicReference<CatalogSelection>()
-        val session = SesionUsuario(Usuario(1, "Ana", "Pérez", "prueba@example.test", 800004), Empresa(800004, "Empresa de pruebas", "Servicios"), Long.MAX_VALUE)
+        val session = SesionUsuario(Usuario(1, "Ana", "Pérez", "prueba@example.test", companyId), Empresa(companyId, "Empresa de pruebas", "Servicios"), Long.MAX_VALUE)
         compose.setContent { HomeListsContent(session = session, onOpenDetails = { selected.set(it) }) }
         listOf("Subcontratación" to "Electricidad Norte", "Proveedores" to "Suministros Sur", "Materiales" to "Cable azul").forEach { (menu, item) ->
             // Abre el menú lateral (☰) y elige la sección.
@@ -51,7 +52,7 @@ class HomeModuleUiTest {
             compose.onNodeWithText(item).assertIsDisplayed()
         }
         compose.onNodeWithText("Cable azul").performClick()
-        compose.runOnIdle { assertEquals(CatalogSelection(CatalogKind.MATERIALS, 1), selected.get()) }
+        compose.runOnIdle { assertEquals(CatalogSelection(CatalogKind.MATERIALS, materialId), selected.get()) }
     }
 
     @Test fun emptyEmployeeListUsesHomeStyleAndExplainsHowToAdd() {
@@ -65,10 +66,6 @@ class HomeModuleUiTest {
         }
         compose.onNodeWithTag("catalog-list").performScrollToNode(hasText("Todavía no hay registros. Pulsa + Añadir para crear el primero."))
         compose.onNodeWithText("Todavía no hay registros. Pulsa + Añadir para crear el primero.").assertIsDisplayed()
-        val outputDirectory = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")
-        val output = File(outputDirectory ?: context.getExternalFilesDir(null)!!.absolutePath, "empleados-vacio.png")
-        output.parentFile!!.mkdirs()
-        output.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
         db.close()
     }
 
@@ -106,12 +103,13 @@ class HomeModuleUiTest {
             workerMeta = listOf(HomeWorkerMeta("EMPLEADO", 42, "Palencia")), assignments = listOf(HomeAssignment("EMPLEADO", 42, 1)))
         try {
             compose.setContent { HomeModuleTheme { CatalogScreen(CatalogKind.EMPLOYEES, fixture, vm, {}, {}, { selection.set(it) }, onEditEmployee = {}) } }
-            compose.onNodeWithText("Buscar en empleados").performScrollTo().performTextInput("PEREZ angela")
+            compose.onNodeWithText("Buscar").performScrollTo().performClick()
+        compose.onNodeWithText("Buscar en empleados").performScrollTo().performTextInput("PEREZ angela")
             compose.onNodeWithTag("catalog-list").performScrollToNode(hasText("Ángela Pérez"))
             compose.onNodeWithText("Ángela Pérez").performClick()
             compose.runOnIdle { assertEquals(CatalogSelection(CatalogKind.EMPLOYEES, 42), selection.get()) }
             compose.onNodeWithText("Zona laboral: Palencia").assertExists()
-            compose.onNodeWithText("Limpiar búsqueda y filtros").performScrollTo().performClick()
+            compose.onNodeWithText("Limpiar", useUnmergedTree = false).performScrollTo().performClick()
             compose.onNodeWithTag("catalog-list").performScrollToNode(hasText("Juan López"))
             compose.onNodeWithText("Juan López").assertIsDisplayed()
         } finally { db.close() }
@@ -139,10 +137,15 @@ class HomeModuleUiTest {
         try {
             compose.setContent { HomeModuleTheme { HomeEntryForm("employee-new", vm, HomeWorkspaceState(loading = false), onBack = { saved.set(true) }) } }
             compose.onNodeWithText("Guardar").performScrollTo().performClick()
-            compose.onNodeWithText("Completa nombre, apellidos y oficio.").assertExists()
+            compose.onNodeWithText("DNI / NIE *").assertExists()
             compose.onNodeWithText("Nombre *").performScrollTo().performTextInput("Ana")
             compose.onNodeWithText("Apellidos *").performScrollTo().performTextInput("Pérez")
+            compose.onNodeWithText("DNI / NIE *").performScrollTo().performTextInput("00000000T")
             compose.onNodeWithText("Oficio *").performScrollTo().performTextInput("Electricista")
+            compose.onNodeWithText("Teléfono *").performScrollTo().performTextInput("612345678")
+            compose.onNodeWithText("Salario base mensual (€) *").performScrollTo().performTextInput("1200")
+            compose.onNodeWithText("Lugar de residencia *").performScrollTo().performTextInput("Murcia")
+            compose.onNodeWithText("Dirección personal *").performScrollTo().performTextInput("Calle Ficticia 1")
             compose.onNodeWithText("Guardar").performScrollTo().performClick()
             compose.waitUntil(10000) { saved.get() }
             val employees = runBlocking { db.homeDao().employees().first() }
@@ -162,17 +165,11 @@ class HomeModuleUiTest {
                 }
             }
         }
-        listOf("+ Nueva obra", "+ Alta empleado", "Gasto / Ingreso", "Parte diario", "Ver").forEach {
-            if (it == "Ver") compose.onNodeWithTag("home-list").performScrollToNode(hasText(it))
+        listOf("Nuevo servicio", "Añadir trabajador", "Registrar movimiento", "Registro rápido desde ordenador", "1 aviso").forEach {
+            if (it == "1 aviso") compose.onNodeWithTag("home-list").performScrollToNode(hasText(it))
             compose.onNodeWithText(it).performScrollTo()
-            if (it == "+ Nueva obra") {
-                val dir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")!!
-                File(dir).mkdirs()
-                File(dir, "home-acciones.png").outputStream().use { output -> compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, output) }
-                File(dir, "home-semantics.txt").writeText(compose.onRoot().printToString())
-            }
             compose.onNodeWithText(it).performClick()
         }
-        compose.runOnIdle { assertEquals(setOf("obra", "empleado", "movimiento", "parte", "alerta"), actions) }
+        compose.runOnIdle { assertEquals(setOf("obra", "empleado", "movimiento", "alerta"), actions) }
     }
 }

@@ -278,7 +278,7 @@ private fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, works
             FinanceLine("Otros gastos", "${"%.2f".format(costs.otherExpenses)} €")
             FinanceLine("Costes registrados", "${"%.2f".format(costs.registeredExpenses)} €")
             FinanceLine("Resultado de gestión", "${"%+.2f".format(costs.result)} €", emphasized = true)
-            if (costs.income > 0) Text("El presupuesto no se suma a lo cobrado. Los cobros se registran por separado y reducen el pendiente.",
+            Text("El presupuesto acordado es la referencia de cobro. El pendiente resta los cobros; los costes se calculan por separado.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !saving, onClick = { onAddMovement(projectId, true) }, modifier = Modifier.weight(1f)) { Text("Añadir ingreso") }

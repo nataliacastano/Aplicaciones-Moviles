@@ -42,9 +42,13 @@ fun formatMaterialLines(lines: List<MaterialMessageLine>): String = lines.joinTo
     "• ${line.name.trim()}" + if (amount.isBlank()) "" else " · $amount"
 }
 
-fun availableMessageServices(state: HomeWorkspaceState, projectId: Long?): List<Pair<Long, String>> =
-    state.projects.filter { it.tipo == "SERVICIO" && (projectId == null || it.id == projectId) }
+fun availableMessageServices(state: HomeWorkspaceState, projectId: Long?): List<Pair<Long, String>> {
+    // Un proyecto no tiene servicios hijos en el modelo actual. Permite elegir del catálogo
+    // al redactar un mensaje sin crear ninguna relación entre registros.
+    val contextService = state.projects.firstOrNull { it.id == projectId && it.tipo == "SERVICIO" }
+    return state.projects.filter { it.tipo == "SERVICIO" && (contextService == null || it.id == contextService.id) }
         .map { it.id to it.titulo }.distinctBy { it.first }
+}
 
 @Composable
 fun MaterialMessageEditor(lines: List<MaterialMessageLine>, onChange: (List<MaterialMessageLine>) -> Unit, state: HomeWorkspaceState) {
@@ -120,7 +124,7 @@ fun ServiceMessageEditor(selected: List<Long>, onChange: (List<Long>) -> Unit, s
     var query by remember { mutableStateOf("") }
     val services = availableMessageServices(state, projectId)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(if (projectId == null) "Servicios del catálogo" else "Servicios de este contexto", style = MaterialTheme.typography.titleSmall)
+        Text("Servicios del catálogo", style = MaterialTheme.typography.titleSmall)
         if (services.isEmpty()) Text("No hay servicios disponibles aquí. Puedes crearlos desde Servicios y proyectos.",
             style = MaterialTheme.typography.bodySmall)
         if (services.isEmpty() && onCreateService != null) TextButton(onClick = onCreateService) { Text("Crear servicio") }
