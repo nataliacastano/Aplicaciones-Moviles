@@ -21,7 +21,7 @@ fun HomeWorkspaceState.contactFor(item: DueItem): ContactInfo? {
     val target = item.target ?: return null
     return when (target.kind) {
         CatalogKind.EMPLOYEES -> employees.firstOrNull { it.id == target.id }?.let { ContactInfo("EMPLEADO", it.id, "${it.nombre} ${it.apellidos}", it.telefono, it.email) }
-        CatalogKind.SUBCONTRACTORS -> subcontractors.firstOrNull { it.id == target.id }?.let {
+        CatalogKind.SUBCONTRACTORS -> if (item.kind == DueKind.MEDICO || item.kind == DueKind.CURSO) null else subcontractors.firstOrNull { it.id == target.id }?.let {
             ContactInfo("SUBCONTRATADO", it.id, it.personaContacto.ifBlank { it.nombreComercial }, it.telefono, it.email) }
         else -> null
     }

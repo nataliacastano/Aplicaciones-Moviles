@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.mapSaver
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,7 @@ fun suggestedValues(state: HomeWorkspaceState, contact: ContactInfo, template: M
     return mapOf(
         "NOMBRE" to firstName,
         "SERVICIO" to (project?.titulo ?: ""),
+        "PROYECTO" to (project?.titulo ?: ""),
         "LUGAR" to (project?.direccionUbicacion ?: ""),
         "FECHA" to date,
         "DÍA" to "lunes",
@@ -76,18 +78,20 @@ fun ContactCard(contact: ContactInfo, state: HomeWorkspaceState, templates: Mess
 @Composable
 fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templates: MessageTemplateStore,
     initialTemplate: String? = null, initialValues: Map<String, String> = emptyMap(), initialText: String? = null,
-    initialChannel: Channel? = null, onDismiss: () -> Unit) {
+    initialChannel: Channel? = null, projectId: Long? = null, onCreateService: (() -> Unit)? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val allTemplates by templates.templates.collectAsState()
     val available = remember(contact.kind, allTemplates) { templatesForRecipient(contact.kind).map { base -> allTemplates.firstOrNull { it.title == base.title } ?: base } }
     var templateTitle by rememberSaveable(contact.kind) { mutableStateOf(initialTemplate?.takeIf { t -> available.any { it.title == t } } ?: available.first().title) }
     LaunchedEffect(available, templateTitle) { if (available.none { it.title == templateTitle }) templateTitle = available.first().title }
-    val template = available.first { it.title == templateTitle }
+    val template = available.firstOrNull { it.title == templateTitle } ?: available.first()
     // Texto de ESTE mensaje: empieza como la plantilla; cambiarlo no modifica la plantilla guardada.
     var text by rememberSaveable(templateTitle) { mutableStateOf(initialText?.takeIf { templateTitle == initialTemplate } ?: template.text) }
     var savedNotice by remember { mutableStateOf<String?>(null) }
-    val suggestions = remember(templateTitle, state) { suggestedValues(state, contact, template) }
-    val values = remember(templateTitle) { mutableStateMapOf<String, String>().apply { putAll(suggestions); if (templateTitle == initialTemplate) putAll(initialValues) } }
+    val suggestions = remember(templateTitle, state, projectId) { suggestedValues(state, contact, template) + (projectId?.let { id -> state.projects.firstOrNull { it.id == id } }?.let { mapOf("PROYECTO" to it.titulo, "LUGAR" to it.direccionUbicacion) } ?: emptyMap()) }
+    val values = rememberSaveable(templateTitle, saver = mapSaver(save = { it.toMap() }, restore = { saved -> mutableStateMapOf<String, String>().apply { saved.forEach { (key, value) -> if (value is String) put(key, value) } } })) { mutableStateMapOf<String, String>().apply { putAll(suggestions); if (templateTitle == initialTemplate) putAll(initialValues) } }
+    var materialLines by rememberSaveable(stateSaver = materialLinesSaver) { mutableStateOf(emptyList<MaterialMessageLine>()) }
+    var serviceIds by rememberSaveable { mutableStateOf(longArrayOf()) }
     var subject by rememberSaveable { mutableStateOf("Mensaje de la empresa") }
     var channel by rememberSaveable { mutableStateOf(initialChannel ?: if (whatsappNumber(contact.phone) != null) Channel.WHATSAPP else Channel.EMAIL) }
     // EDITAR → ENVIAR. El plan guarda el estado de cada canal.
@@ -95,10 +99,18 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
     // Vista previa antes de abrir nada. Al volver a editar se conserva todo lo escrito.
     var previewing by rememberSaveable { mutableStateOf(false) }
     val placeholders = placeholdersOf(text)
-    val finalMessage = fillTemplate(text, values)
+    val usesMaterials = contact.kind == "PROVEEDOR" && ("MATERIALES" in placeholders || "MATERIAL" in placeholders)
+    val usesServices = contact.kind == "SUBCONTRATADO" && "SERVICIO" in placeholders
+    val selectedServices = availableMessageServices(state, projectId).filter { it.first in serviceIds }.map { it.second }
+    val messageValues = values.toMap() + buildMap {
+        if (usesMaterials) { put("MATERIALES", formatMaterialLines(materialLines)); put("MATERIAL", formatMaterialLines(materialLines)) }
+        if (usesServices) put("SERVICIO", selectedServices.joinToString(", "))
+    }
+    val finalMessage = fillTemplate(text, messageValues)
     val missing = placeholdersOf(finalMessage)
     // Horas (HH:mm, inicio antes que fin) y fechas válidas antes de poder enviar.
-    val fieldErrors = messageFieldErrors(values, placeholders)
+    val fieldErrors = messageFieldErrors(messageValues, placeholders)
+    val selectionsValid = (!usesMaterials || materialLines.isNotEmpty() && materialLines.all { it.name.isNotBlank() && validMessageQuantity(it.quantity) }) && (!usesServices || selectedServices.isNotEmpty())
     var triedToSend by remember { mutableStateOf(false) }
     val hasWhatsapp = whatsappNumber(contact.phone) != null
     val hasEmail = contact.email.isNotBlank()
@@ -109,13 +121,13 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
                 SendProgress(plan, { sendPlan = it }, contact.phone, contact.email, subject, finalMessage, onFinish = onDismiss)
             } },
-            confirmButton = {}, dismissButton = { if (!plan.finished) TextButton(onClick = onDismiss) { Text("Cerrar") } })
+            confirmButton = {}, dismissButton = { if (!plan.finished) TextButton(onClick = { sendPlan = null }) { Text("Volver al borrador") } })
         return
     }
     if (previewing) {
         AlertDialog(onDismissRequest = { previewing = false }, title = { Text("Revisa antes de enviar") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-                MessagePreview(contact, channel, subject, finalMessage, values.filterKeys { it in placeholders })
+                MessagePreview(contact, channel, subject, finalMessage, messageValues.filterKeys { it in placeholders })
             } },
             confirmButton = { Button(onClick = { previewing = false; sendPlan = planFor(channel) }) {
                 Text(if (channel == Channel.BOTH) "Empezar envío" else "Abrir ${channel.label}") } },
@@ -136,7 +148,10 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
                 savedNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
                 if (template.title == CUSTOM_TEMPLATE) Text("Puedes usar huecos como [NOMBRE] o [FECHA] y se rellenarán abajo.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                placeholders.forEach { key ->
+                if (projectId != null) Text("Contexto: ${state.projects.firstOrNull { it.id == projectId }?.titulo ?: "Proyecto"}", style = MaterialTheme.typography.bodySmall)
+                if (usesMaterials) MaterialMessageEditor(materialLines, { materialLines = it }, state)
+                if (usesServices) ServiceMessageEditor(serviceIds.toList(), { serviceIds = it.toLongArray() }, state, projectId, onCreateService)
+                placeholders.filterNot { (usesMaterials && it in setOf("MATERIALES", "MATERIAL")) || (usesServices && it == "SERVICIO") }.forEach { key ->
                     MessageFieldEditor(key, values[key].orEmpty(), { values[key] = it }, contact, state, fieldErrors[key], showErrors = triedToSend)
                 }
                 fieldErrors.values.firstOrNull()?.takeIf { triedToSend }?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -145,13 +160,14 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
                 Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                     Text(finalMessage.ifBlank { "(mensaje vacío)" }, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSecondaryContainer)
                 }
+                if (triedToSend && !selectionsValid) Text("Selecciona los elementos y revisa las cantidades.", color = MaterialTheme.colorScheme.error)
                 if (missing.isNotEmpty()) Text("Falta rellenar: ${missing.joinToString()}", color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall)
                 if (!hasWhatsapp) Text("WhatsApp no disponible: el teléfono no es válido.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!hasEmail) Text("Email no disponible: no hay correo.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val ready = finalMessage.isNotBlank() && missing.isEmpty() && fieldErrors.isEmpty()
+                val ready = finalMessage.isNotBlank() && missing.isEmpty() && fieldErrors.isEmpty() && selectionsValid
                 Text("Canal", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Channel.entries.forEach { option ->
                     val possible = when (option) { Channel.WHATSAPP -> hasWhatsapp; Channel.EMAIL -> hasEmail; Channel.BOTH -> hasWhatsapp && hasEmail }
