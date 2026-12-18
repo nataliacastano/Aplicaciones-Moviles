@@ -1,6 +1,11 @@
 package com.example.gestorempresa.ui.advanced.documents
 
 import android.content.pm.PackageManager
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -109,6 +114,7 @@ fun DocumentScanDialog(
     var busy by remember { mutableStateOf(false) }
     var queue by rememberSaveable(ownerKind, ownerId) { mutableStateOf(emptyList<String>()) }
     var replacingIndex by rememberSaveable(ownerKind, ownerId) { mutableStateOf(-1) }
+    var selectedPage by rememberSaveable(ownerKind, ownerId) { mutableStateOf(0) }
     var editingPage by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var sourceLaunched by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var error by rememberSaveable(ownerKind, ownerId) { mutableStateOf<String?>(null) }
@@ -194,15 +200,40 @@ fun DocumentScanDialog(
         title = { Text("Escanear documento") },
         text = {
             Column(Modifier.heightIn(max = 600.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Fotografía o elige las páginas. Ajusta las cuatro esquinas de cada una; después podrás ordenarlas antes de crear el PDF.",
+                Text("Fotografía o elige las páginas. Revisa y ordena las páginas antes de crear el PDF.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                pages.forEachIndexed { index, path ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LocalImage(path, "Vista previa de página ${index + 1}", Modifier.size(76.dp),
-                            contentScale = ContentScale.Fit, maxSide = 480, onClick = { previewPath = path })
-                        Text("Página ${index + 1}", Modifier.weight(1f).alignByBaseline())
-                        TextButton(enabled = !busy && index > 0, onClick = { pages = moveDocumentPage(pages, index, index - 1) }) { Text("↑") }
-                        TextButton(enabled = !busy && index < pages.lastIndex, onClick = { pages = moveDocumentPage(pages, index, index + 1) }) { Text("↓") }
+                if (pages.isNotEmpty()) {
+                    val currentPages by rememberUpdatedState(pages)
+                    val pageWidth = with(LocalDensity.current) { 96.dp.toPx() }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pages.forEachIndexed { index, path ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                LocalImage(path, "Página " + (index + 1), Modifier.size(76.dp).pointerInput(path) {
+                                    var distance = 0f
+                                    detectDragGesturesAfterLongPress(onDragStart = { distance = 0f }) { change, amount ->
+                                        distance += amount.x
+                                        val from = currentPages.indexOf(path)
+                                        if (from >= 0 && kotlin.math.abs(distance) >= pageWidth) {
+                                            val to = (from + if (distance > 0) 1 else -1).coerceIn(currentPages.indices)
+                                            pages = moveDocumentPage(currentPages, from, to)
+                                            selectedPage = to
+                                            distance = 0f
+                                        }
+                                        change.consume()
+                                    }
+                                }, contentScale = ContentScale.Fit, maxSide = 480,
+                                    onClick = { selectedPage = index; previewPath = path })
+                                Text(if (selectedPage == index) "● " + (index + 1) else (index + 1).toString(), style = MaterialTheme.typography.labelMedium)
+                                TextButton(onClick = { selectedPage = index }) { Text("Seleccionar") }
+                            }
+                        }
+                    }
+                    val index = selectedPage.coerceIn(pages.indices)
+                    val path = pages[index]
+                    Text("Página " + (index + 1) + " de " + pages.size, style = MaterialTheme.typography.titleSmall)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(enabled = !busy && index > 0, onClick = { pages = moveDocumentPage(pages, index, index - 1); selectedPage = index - 1 }) { Text("←") }
+                        TextButton(enabled = !busy && index < pages.lastIndex, onClick = { pages = moveDocumentPage(pages, index, index + 1); selectedPage = index + 1 }) { Text("→") }
                         if (File(path + ".source").isFile) TextButton(enabled = !busy, onClick = {
                             val source = File(path + ".source")
                             scope.launch {
@@ -213,23 +244,11 @@ fun DocumentScanDialog(
                                 catch (_: Exception) { error = "No se pudo abrir la página original." }
                             }
                         }) { Text("Editar") }
-                        TextButton(enabled = !busy && pages.size < MAX_SCANNED_PAGES, onClick = {
-                            scope.launch {
-                                try {
-                                    val copy = withContext(Dispatchers.IO) { File(path).copyTo(File(path).resolveSibling("pagina_${java.util.UUID.randomUUID()}.jpg")) }
-                                    for (suffix in listOf(".source", ".corners", ".effects")) {
-                                        val sidecar = File(path + suffix)
-                                        if (sidecar.isFile) withContext(Dispatchers.IO) { sidecar.copyTo(File(copy.path + suffix)) }
-                                    }
-                                    pages = pages.toMutableList().apply { add(index + 1, copy.absolutePath) }
-                                } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { error = "No se pudo repetir la página." }
-                            }
-                        }) { Text("Repetir") }
-                        TextButton(enabled = !busy, onClick = { replacingIndex = index; choosingSource = true }) { Text("Sustituir") }
+                        TextButton(enabled = !busy, onClick = { replacingIndex = index; choosingSource = true }) { Text("Repetir foto") }
                         TextButton(enabled = !busy, onClick = {
                             adjustmentStore.discard(path)
                             pages = pages.filterIndexed { pageIndex, _ -> pageIndex != index }
+                            selectedPage = (index - 1).coerceAtLeast(0)
                         }) { Text("Quitar") }
                     }
                 }

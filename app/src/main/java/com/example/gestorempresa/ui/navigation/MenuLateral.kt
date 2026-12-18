@@ -1,5 +1,6 @@
 package com.example.gestorempresa.ui.navigation
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,16 +60,19 @@ fun MenuLateral(
     rutaSeleccionada: String,
     onElegir: (String) -> Unit,
     fotoRuta: String? = null,
-    iniciales: String = ""
+    iniciales: String = "",
+    rol: String = "",
+    onProfile: (() -> Unit)? = null
 ) {
     ModalDrawerSheet(Modifier.testTag("menu-lateral")) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
             // Cabecera
-            Column(Modifier.padding(horizontal = 28.dp, vertical = 16.dp)) {
+            Column(Modifier.fillMaxWidth().then(if (onProfile != null) Modifier.clickable { onProfile() } else Modifier).padding(horizontal = 28.dp, vertical = 16.dp)) {
                 ProfileAvatar(fotoRuta, iniciales.ifBlank { subtitulo.split(' ').mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("") },
                     tamano = 64.dp, modifier = Modifier.testTag("menu-profile-avatar"))
                 Text(titulo, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(subtitulo, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitulo + if (rol.isNotBlank()) " · " + rol else "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (onProfile != null) Text("Ver perfil", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             }
             HorizontalDivider(Modifier.padding(bottom = 8.dp))
 

@@ -29,9 +29,9 @@ class HomeWorkspaceTest {
                 RegistroHorasEntity(1, 1, 2, fecha = today, horasTrabajadas = 2.0, costeHoraAplicado = 10.0),
                 RegistroHorasEntity(2, 1, 2, fecha = today, horasTrabajadas = 3.0, costeHoraAplicado = 10.0)),
             movements = listOf(
-                HomeMovement(1, 1, "Cobro", 12345, true, today),
+                HomeMovement(1, 1, "Cobro", 12345, true, today, paymentStatus = "COBRADO"),
                 HomeMovement(2, 1, "Material", 2345, false, today),
-                HomeMovement(3, 1, "Anterior", 99900, true, LocalDate.now().minusMonths(1).toString())),
+                HomeMovement(3, 1, "Anterior", 99900, true, LocalDate.now().minusMonths(1).toString(), paymentStatus = "COBRADO")),
             loading = false)
         val summary = state.summary("Ana", "Empresa")
         assertEquals("Ana", summary.nombreAdministrador)

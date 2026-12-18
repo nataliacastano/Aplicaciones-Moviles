@@ -45,15 +45,26 @@ data class MovementFilterState(
     val category: String = "Todas",
     val fromDate: String = "",
     val toDate: String = "",
-    val projectId: Long? = null
+    val projectId: Long? = null,
+    val minCents: Long? = null,
+    val maxCents: Long? = null,
+    val collection: String = "Todos"
 ) {
     val activeCount: Int get() = listOf(query.isNotBlank(), kind != "Todos", category != "Todas",
-        fromDate.isNotBlank(), toDate.isNotBlank(), projectId != null).count { it }
+        fromDate.isNotBlank(), toDate.isNotBlank(), projectId != null, minCents != null, maxCents != null, collection != "Todos").count { it }
     val datesInvalid: Boolean get() = (fromDate.isNotBlank() && !isIsoDate(fromDate)) || (toDate.isNotBlank() && !isIsoDate(toDate)) ||
         (fromDate.isNotBlank() && toDate.isNotBlank() && fromDate > toDate)
 
     fun apply(movements: List<HomeMovement>): List<HomeMovement> =
-        filterMovements(movements, query, kind, category, fromDate, toDate, projectId)
+        filterMovements(movements, query, kind, category, fromDate, toDate, projectId).filter {
+            (minCents == null || it.amountCents >= minCents) && (maxCents == null || it.amountCents <= maxCents) &&
+                when (collection) {
+                    "Cobrados" -> it.income && it.collectedCents > 0
+                    "Pendientes" -> it.income && it.collectionStatus in setOf("PENDIENTE", "PARCIAL")
+                    "Parciales" -> it.income && it.collectionStatus == "PARCIAL"
+                    else -> true
+                }
+        }
 }
 
 private fun String.movementKey(): String = Normalizer.normalize(trim(), Normalizer.Form.NFD)

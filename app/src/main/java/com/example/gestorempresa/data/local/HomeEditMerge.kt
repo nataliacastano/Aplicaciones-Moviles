@@ -117,6 +117,7 @@ internal fun mergeMovementEdit(base: HomeMovement, edited: HomeMovement, latest:
         periodEnd = field("fin del periodo", base.periodEnd, edited.periodEnd, latest.periodEnd),
         notes = field("notas", base.notes, edited.notes, latest.notes),
         paymentStatus = field("estado de pago", base.paymentStatus, edited.paymentStatus, latest.paymentStatus),
+        collectionsJson = field("cobros", base.collectionsJson, edited.collectionsJson, latest.collectionsJson),
         supplierId = field("proveedor", base.supplierId, edited.supplierId, latest.supplierId),
         subcontractorId = field("subcontratista", base.subcontractorId, edited.subcontractorId, latest.subcontractorId),
         materialUseId = field("consumo de material", base.materialUseId, edited.materialUseId, latest.materialUseId),

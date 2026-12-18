@@ -25,6 +25,9 @@ fun BalanceCard(
     gastosCents: Long,
     periodo: String,
     onVerMovimientos: () -> Unit,
+    onIngresos: () -> Unit = onVerMovimientos,
+    onGastos: () -> Unit = onVerMovimientos,
+    onPendientes: () -> Unit = onVerMovimientos,
     modifier: Modifier = Modifier
 ) {
     val balance = ingresosCents - gastosCents
@@ -53,6 +56,11 @@ fun BalanceCard(
                     Text(formatSignedEuros(balance), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = balanceColor)
                 }
             }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = onIngresos) { Text("Ingresos") }
+            TextButton(onClick = onGastos) { Text("Gastos") }
+            TextButton(onClick = onPendientes) { Text("Cobros pendientes") }
         }
         TextButton(onClick = onVerMovimientos) { Text("Ver movimientos") }
     }

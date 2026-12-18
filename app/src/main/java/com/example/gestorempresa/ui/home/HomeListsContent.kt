@@ -42,6 +42,7 @@ import com.example.gestorempresa.ui.detail.DetailViewModel
 import com.example.gestorempresa.ui.quickregistration.QuickRegistrationScreen
 import com.example.gestorempresa.domain.quickregistration.QuickRegistrationKind
 import com.example.gestorempresa.ui.navigation.BarraSuperior
+import com.example.gestorempresa.ui.profile.components.ProfileAvatar
 import com.example.gestorempresa.ui.navigation.CampanaAlertas
 import com.example.gestorempresa.ui.navigation.MenuLateral
 import com.example.gestorempresa.ui.navigation.OpcionMenu
@@ -54,7 +55,7 @@ import kotlinx.serialization.json.jsonPrimitive
 /** El miembro 3 recibe tipo e id mediante onOpenDetails, sin duplicar sus pantallas. */
 @Composable
 fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
-    onOpenDetails: ((CatalogSelection) -> Unit)? = null, warnDays: Int = 15, resetHomeSignal: Int = 0, onNotifyNow: () -> Unit = {}, notifyExpiries: Boolean = true, notifyTasks: Boolean = true,
+    onOpenDetails: ((CatalogSelection) -> Unit)? = null, warnDays: Int = 15, resetHomeSignal: Int = 0, routeRequest: String = "", requestCount: Int = 0, onNotifyNow: () -> Unit = {}, notifyExpiries: Boolean = true, notifyTasks: Boolean = true,
     perfil: PerfilAdministrador? = null, menuUsuario: List<OpcionMenu> = emptyList(), onUserNavigation: ((String) -> Unit)? = null,
     syncStatus: HomeSyncStatus = HomeSyncStatus.SYNCED, syncUid: String? = null,
     syncConflicts: List<HomeSyncConflict> = emptyList(), onRestoreConflict: (String) -> Unit = {}) {
@@ -117,13 +118,15 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var notice by remember { mutableStateOf<HomeAlert?>(null) }
     var showConflicts by remember { mutableStateOf(false) }
     var conflictToRestore by remember { mutableStateOf<HomeSyncConflict?>(null) }
+    var editingViewedPhoto by remember { mutableStateOf<com.example.gestorempresa.data.local.HomeAttachment?>(null) }
     var viewingAttachmentId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var pickingLocationId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     val saving by workspace.saving.collectAsStateWithLifecycle()
     val saveError by workspace.saveError.collectAsStateWithLifecycle()
     fun navigate(route: String) {
         if (route == "web-registration") {
-            com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context)
+            quickRegistrationSourceKind = null
+            navigate("quick-registration")
             return
         }
         if (saving) return
@@ -271,6 +274,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     val overlay = viewingAttachmentId != null || pickingLocationId != null
     val showMenu = !overlay && selectedDetail == null && (destination == "home" || kind != null || activity ||
         destination in listOf("messaging", "map", "stats", "calendar", "labor-calendar"))
+    LaunchedEffect(requestCount) { if (requestCount > 0) navigate(routeRequest) }
     LaunchedEffect(resetHomeSignal) {
         if (resetHomeSignal > 0) {
             destination = "home"
@@ -322,7 +326,9 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                         } else { navigate(route); scope.launch { drawerState.close() } }
                     },
                     fotoRuta = perfil?.takeIf { it.usuarioId == session.usuario.id }?.fotoRuta,
-                    iniciales = perfil?.takeIf { it.usuarioId == session.usuario.id }?.iniciales.orEmpty()
+                    iniciales = perfil?.takeIf { it.usuarioId == session.usuario.id }?.iniciales.orEmpty(),
+                    rol = session.usuario.rol,
+                    onProfile = onUserNavigation?.let { navigateProfile -> { scope.launch { drawerState.close(); navigateProfile("user:profile") }; Unit } }
                 )
             }
         ) {
@@ -368,6 +374,9 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             onAbrirMenu = { scope.launch { drawerState.open() } },
                             modifier = Modifier.testTag("module-menu"),
                             acciones = {
+                                if (destination == "home") perfil?.takeIf { it.usuarioId == session.usuario.id }?.let { p ->
+                                    ProfileAvatar(p.fotoRuta, p.iniciales, tamano = 36.dp, onClick = { onUserNavigation?.invoke("user:profile") })
+                                }
                                 // Campana de Inicio: mismo recuento que «Avisos» del menú; abre la pantalla de alertas.
                                 if (destination == "home") CampanaAlertas(alerts.size, alerts.any { it.urgente }) { navigate("obligations") }
                             }
@@ -378,7 +387,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             viewingAttachmentId != null -> {
                                 val file = state.attachments.firstOrNull { it.id == viewingAttachmentId }
                                 if (file == null) LaunchedEffect(Unit) { viewingAttachmentId = null }
-                                else AttachmentViewerScreen(file, state.attachmentOwnerName(file), storage,
+                                else AttachmentViewerScreen(file, state.attachmentOwnerName(file), storage, onEditPhoto = { editingViewedPhoto = it },
                                     photoFiles = if (file.type == "FOTO") state.attachments.filter {
                                         it.ownerKind == file.ownerKind && it.ownerId == file.ownerId && it.type == "FOTO"
                                     } else listOf(file),
@@ -403,8 +412,22 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onBack = { goBack() },
                                 onOpenRelated = { selectedDetail = it },
                                 onOpenAddress = { address -> openInMapsApp(context, address.latitude, address.longitude, address.label, address.address) },
-                                header = { AdvancedDetailHeader(detail, state, workspace, storage, templates) },
+                                header = { AdvancedDetailHeader(detail, state, workspace, storage, templates, onOpenAttachment = { viewingAttachmentId = it.id }) },
                                 primaryActions = {
+                                    if (detail.kind == CatalogKind.EMPLOYEES || detail.kind == CatalogKind.SUPPLIERS) {
+                                        var more by rememberSaveable { mutableStateOf(false) }
+                                        Box {
+                                            OutlinedButton(onClick = { more = true }) { Text("Otras funciones") }
+                                            DropdownMenu(expanded = more, onDismissRequest = { more = false }) {
+                                                if (detail.kind == CatalogKind.EMPLOYEES) DropdownMenuItem(text = { Text("Asignar horario laboral") }, onClick = {
+                                                    more = false; scheduleReturnDetail = detail; scheduleWorkerKind = "EMPLEADO"; scheduleWorkerId = detail.id; scheduleProjectId = null; showWorkerSchedule = true
+                                                })
+                                                if (detail.kind == CatalogKind.SUPPLIERS) DropdownMenuItem(text = { Text("Añadir material") }, onClick = {
+                                                    more = false; materialSupplierId = detail.id; materialSupplierDetailReturnId = detail.id; selectedDetail = null; navigate("material-new")
+                                                })
+                                            }
+                                        }
+                                    }
                                     val project = state.projects.firstOrNull { it.id == detail.id }
                                     if (detail.kind == CatalogKind.PROJECTS && project != null) ProjectPrimaryAccesses(detail.id,
                                         onWorkers = { projectId ->
@@ -461,44 +484,22 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         })
                                 },
                                 actions = {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         if (detail.kind == CatalogKind.EMPLOYEES) {
-                                            OutlinedButton(onClick = {
-                                                scheduleReturnDetail = selectedDetail
-                                                scheduleWorkerKind = "EMPLEADO"
-                                                scheduleWorkerId = selectedDetail!!.id
-                                                scheduleProjectId = null
-                                                showWorkerSchedule = true
-                                            }) { Text("Asignar horario laboral") }
-                                            Button(onClick = {
+                                            TextButton(onClick = {
                                                 editingEmployeeId = selectedDetail!!.id
                                                 editingFromDetailId = selectedDetail!!.id
                                                 selectedDetail = null
                                                 destination = "employee-edit"
                                             }) { Text("Editar empleado") }
                                         } else {
-                                            if (detail.kind == CatalogKind.PROJECTS) OutlinedButton(onClick = {
-                                                scheduleReturnDetail = detail
-                                                scheduleWorkerKind = null
-                                                scheduleWorkerId = null
-                                                scheduleProjectId = selectedDetail!!.id
-                                                navigate("labor-calendar")
-                                            }) { Text("Asignar trabajador y horario") }
-                                            Button(onClick = {
+                                            TextButton(onClick = {
                                                 editingCatalogItem = detail
                                                 destination = "record-edit"
                                                 selectedDetail = null
                                             }) { Text("Editar") }
                                         }
-                                        OutlinedButton(onClick = { deletingItem = detail }) { Text("Eliminar") }
-                                        if (detail.kind == CatalogKind.SUPPLIERS) {
-                                            Button(onClick = {
-                                                materialSupplierId = detail.id
-                                                materialSupplierDetailReturnId = detail.id
-                                                selectedDetail = null
-                                                navigate("material-new")
-                                            }) { Text("Añadir material a este proveedor") }
-                                        }
+                                        TextButton(onClick = { deletingItem = detail }) { Text("Eliminar") }
                                     }
                                 }
                             )
@@ -522,7 +523,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 })
                             destination == "project-finance" && projectSectionProjectId != null -> Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                                 TextButton(onClick = { goBack() }) { Text("Volver a la ficha") }
-                                if (BuildConfig.QUICK_REGISTRATION_ENABLED || BuildConfig.DEBUG) TextButton(onClick = { com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context) }) { Text("Abrir Registro rápido web") }
+                                if (BuildConfig.QUICK_REGISTRATION_ENABLED || BuildConfig.DEBUG) TextButton(onClick = { openQuickRegistration() }) { Text("Abrir Registro rápido web") }
                                 com.example.gestorempresa.ui.advanced.ProjectFinanceCard(projectSectionProjectId!!, state, workspace) { projectId, income ->
                                     movementInitialProjectId = projectId
                                     movementInitialIncome = income
@@ -563,7 +564,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 },
                                 onDeleteProject = { projectId -> deletingItem = CatalogSelection(CatalogKind.PROJECTS, projectId) },
                                 onQuickRegistration = {
-                                    com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context)
+                                    openQuickRegistration()
                                 })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
                             destination == "movements" -> MovementsScreen(workspace, state, categoryStore,
@@ -604,7 +605,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         // Al salir, el borrador anterior no debe reaparecer al editar otra vez.
                                         formStateHolder.removeState(destination); goBack()
                                     },
-                                        onQuickRegistration = { com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context) },
+                                        onQuickRegistration = { openQuickRegistration() },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
                                         storage = storage,
                                         onOpenAttachment = { viewingAttachmentId = it.id })
@@ -616,7 +617,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination in listOf("subcontractor-new", "supplier-new", "material-new", "assignment", "obligation-new", "task-new") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     ModuleRecordForm(route = destination, state = state, vm = workspace, initialSupplierId = materialSupplierId,
-                                        onQuickRegistration = { com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context) },
+                                        onQuickRegistration = { openQuickRegistration() },
                                         onRegisterSupplier = {
                                             materialSupplierReturnToMaterial = destination == "material-new"
                                             navigate("supplier-new")
@@ -655,6 +656,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         },
                                         onBack = { goBack() })
                                 }
+                            destination == "register-hub" -> Column(Modifier.padding(16.dp)) {
+                                Text("Registrar", style = MaterialTheme.typography.headlineMedium)
+                                listOf("employee-new" to "Empleado", "project-new" to "Proyecto o servicio", "movement" to "Movimiento económico", "material-new" to "Material", "supplier-new" to "Proveedor", "subcontractor-new" to "Subcontratista").forEach { (route, label) -> OutlinedButton(onClick = { navigate(route) }) { Text(label) } }
+                            }
                             destination == "quick-registration" -> QuickRegistrationScreen(onBack = { goBack() }, homeDatabase = homeDatabase,
                                 companyUid = syncUid, sourceKind = QuickRegistrationKind.fromWire(quickRegistrationSourceKind.orEmpty()))
                             else -> HomeScreen(stateOverride = homeSummary,
@@ -668,13 +673,25 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 },
                                 onParteDiario = { navigate("daily") },
                                 onSectionClick = ::navigate, onRetry = workspace::retry, onOpenAllAlerts = { navigate("obligations") },
-                                onOpenCalendar = { navigate("calendar") }, onOpenMovements = { navigate("movements") },
+                                onOpenCalendar = { navigate("calendar") },
+                                onOpenMovements = { workspace.movementFilters.value = MovementFilterState(); navigate("movements") },
+                                onOpenIncome = { workspace.movementFilters.value = MovementFilterState(kind = "Ingresos"); navigate("movements") },
+                                onOpenExpenses = { workspace.movementFilters.value = MovementFilterState(kind = "Gastos"); navigate("movements") },
+                                onOpenPending = { workspace.movementFilters.value = MovementFilterState(kind = "Ingresos", collection = "Pendientes"); navigate("movements") },
                                 onOpenEvent = { event -> event.target?.let { selectedDetail = it } ?: navigate("calendar") },
                                 onAlertClick = { alert -> openAlert(alert) })
                         }
                     }
                 }
             }
+        }
+        editingViewedPhoto?.let { photo ->
+            com.example.gestorempresa.ui.advanced.media.PhotoAdjustmentScreen(
+                java.io.File(photo.path + ".source").takeIf { it.isFile }?.path ?: photo.path,
+                savedPath = photo.path, title = "Editar fotografía", circleGuide = false, onCancel = { editingViewedPhoto = null }, onConfirm = { cropped ->
+                    val stored = storage.importCameraPhoto(cropped, "foto_" + photo.ownerKind.lowercase() + "_" + photo.ownerId)
+                    workspace.save({ try { updateAttachmentFile(photo.id, stored.path, stored.mimeType, photo.name) } catch (e: Exception) { storage.delete(stored.path); throw e } }) { editingViewedPhoto = null }
+                })
         }
         notice?.let { alert ->
             AlertDialog(onDismissRequest = { notice = null }, title = { Text(alert.titulo) }, text = { Text(alert.descripcion) },

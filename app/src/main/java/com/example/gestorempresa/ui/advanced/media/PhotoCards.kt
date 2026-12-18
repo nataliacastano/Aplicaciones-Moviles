@@ -61,7 +61,8 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(12.dp)) {
                 TextButton(onClick = { viewingPhoto = false }) { Text("Cerrar") }
-                LocalImage(photoPath, "Fotografía completa", Modifier.weight(1f).fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.Fit, maxSide = 2048)
+                Box(Modifier.weight(1f).fillMaxWidth()) { com.example.gestorempresa.ui.advanced.documents.ZoomablePhoto(photoPath, "Fotografía completa") }
+                TextButton(onClick = { viewingPhoto = false; adjustingExisting = true }) { Text("Editar encuadre") }
             }
         }
     }

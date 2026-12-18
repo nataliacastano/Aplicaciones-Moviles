@@ -15,6 +15,8 @@ enum class DueKind(val label: String, val isExpiry: Boolean) {
     CONTRATO("Contrato / documento adjunto", true),
     INICIO("Inicio de servicio o proyecto", false),
     FIN("Finalización prevista", false),
+    HORARIO("Horario laboral", false),
+    EXCEPCION("Excepción laboral", false),
     TAREA("Tarea programada", false)
 }
 
@@ -32,7 +34,9 @@ data class DueItem(
     val title: String,
     val detail: String,
     val done: Boolean = false,
-    val target: CatalogSelection? = null
+    val target: CatalogSelection? = null,
+    val sourceId: String = "",
+    val workerId: Long? = null
 ) {
     fun status(today: LocalDate, warnDays: Int): DueStatus = when {
         done -> DueStatus.HECHO
@@ -55,7 +59,8 @@ fun HomeWorkspaceState.dueItems(): List<DueItem> {
     obligations.forEach { o ->
         val date = parse(o.dueDate) ?: return@forEach
         val kind = when (o.kind) { "MEDICO" -> DueKind.MEDICO; "CURSO" -> DueKind.CURSO; else -> DueKind.DOCUMENTO }
-        items += DueItem(date, kind, o.title, workerName(o.workerKind, o.workerId), o.resolved, workerTarget(o.workerKind, o.workerId))
+        items += DueItem(date, kind, o.title, workerName(o.workerKind, o.workerId), o.resolved, workerTarget(o.workerKind, o.workerId),
+            sourceId = "obligation:${o.id}", workerId = o.workerId)
     }
     attachments.filter { file ->
         file.type == "DOCUMENTO" && obligations.none { obligation ->
@@ -71,17 +76,18 @@ fun HomeWorkspaceState.dueItems(): List<DueItem> {
             "MATERIAL" -> CatalogSelection(CatalogKind.MATERIALS, file.ownerId)
             else -> null
         }
-        items += DueItem(date, DueKind.CONTRATO, file.name, "${categoryLabel(file.category)} · ${attachmentOwnerName(file)}", target = target)
+        items += DueItem(date, DueKind.CONTRATO, file.name, "${categoryLabel(file.category)} · ${attachmentOwnerName(file)}", target = target,
+            sourceId = "attachment:${file.id}", workerId = file.ownerId.takeIf { file.ownerKind in listOf("EMPLEADO", "SUBCONTRATADO") })
     }
     projects.forEach { p ->
         val target = CatalogSelection(CatalogKind.PROJECTS, p.id)
-        parse(p.fechaInicio)?.let { items += DueItem(it, DueKind.INICIO, p.titulo, p.direccionUbicacion, target = target) }
-        parse(p.fechaFin)?.let { items += DueItem(it, DueKind.FIN, p.titulo, p.direccionUbicacion, p.estado == "FINALIZADO", target) }
+        parse(p.fechaInicio)?.let { items += DueItem(it, DueKind.INICIO, p.titulo, p.direccionUbicacion, target = target, sourceId = "start:${p.id}") }
+        parse(p.fechaFin)?.let { items += DueItem(it, DueKind.FIN, p.titulo, p.direccionUbicacion, p.estado == "FINALIZADO", target, sourceId = "end:${p.id}") }
     }
     tasks.forEach { t ->
         val date = parse(t.dueDate) ?: return@forEach
         items += DueItem(date, DueKind.TAREA, t.title, projects.firstOrNull { it.id == t.projectId }?.titulo ?: "Servicio", t.completed,
-            CatalogSelection(CatalogKind.PROJECTS, t.projectId))
+            CatalogSelection(CatalogKind.PROJECTS, t.projectId), sourceId = "task:${t.id}")
     }
     return items.sortedWith(compareBy({ it.date }, { it.kind.ordinal }, { it.title }))
 }

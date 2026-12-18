@@ -34,24 +34,30 @@ val expenseMovementCategories = listOf(
     MovementCategory("PERSONAL", "Personal", "👷", income = false),
     MovementCategory("TRANSPORTE", "Transporte", "🚚", income = false),
     MovementCategory("SUBCONTRATACIONES", "Subcontrataciones", "🤝", income = false),
-    MovementCategory("ALQUILERES", "Alquileres", "🏢", income = false),
-    MovementCategory("SUMINISTROS", "Suministros", "💡", income = false),
-    MovementCategory("LIMPIEZA", "Limpieza", "🧹", income = false),
-    MovementCategory("PUBLICIDAD", "Publicidad", "📢", income = false),
-    MovementCategory("EQUIPAMIENTO", "Equipamiento", "🛠️", income = false),
-    MovementCategory("MANTENIMIENTO", "Mantenimiento", "🔧", income = false),
+    MovementCategory("EQUIPAMIENTO", "Herramientas y equipos", "🛠️", income = false),
+    MovementCategory("SERVICIOS_EXTERNOS", "Servicios externos", "💡", income = false),
     MovementCategory("OTRO", "Otros gastos", "📦", income = false)
 )
 
 /** Ingresos predefinidos. «INGRESO» era el valor que guardaban todos los ingresos anteriores: pasa a ser «Otros ingresos». */
 val incomeMovementCategories = listOf(
     MovementCategory("VENTAS", "Ventas", "🛍️", income = true),
-    MovementCategory("SERVICIOS", "Servicios", "🧰", income = true),
-    MovementCategory("DEVOLUCIONES", "Devoluciones y reembolsos", "💸", income = true),
+    MovementCategory("COBROS_CLIENTES", "Cobros de clientes", "🧰", income = true),
     MovementCategory("INGRESO", "Otros ingresos", "💰", income = true)
 )
 
 private const val CUSTOM_EMOJI = "🏷️"
+
+// Historical codes remain readable without offering them for new movements.
+private val historicalCategories = listOf(
+    MovementCategory("ALQUILERES", "Alquileres", "🏢", false),
+    MovementCategory("SUMINISTROS", "Suministros", "💡", false),
+    MovementCategory("LIMPIEZA", "Limpieza", "🧹", false),
+    MovementCategory("PUBLICIDAD", "Publicidad", "📢", false),
+    MovementCategory("MANTENIMIENTO", "Mantenimiento", "🔧", false),
+    MovementCategory("SERVICIOS", "Servicios", "🧰", true),
+    MovementCategory("DEVOLUCIONES", "Devoluciones y reembolsos", "💸", true)
+)
 
 /** Clave para comparar categorías sin tener en cuenta mayúsculas, tildes ni espacios repetidos. */
 fun movementCategoryKey(value: String): String = Normalizer.normalize(value.trim(), Normalizer.Form.NFD)
@@ -67,8 +73,10 @@ private fun builtIn(income: Boolean) = if (income) incomeMovementCategories else
 private fun findBuiltIn(value: String, income: Boolean? = null): MovementCategory? {
     val key = movementCategoryKey(value)
     if (key.isEmpty()) return null
-    val candidates = when (income) { null -> expenseMovementCategories + incomeMovementCategories; else -> builtIn(income) }
-    return candidates.firstOrNull { movementCategoryKey(it.id) == key || movementCategoryKey(it.label) == key }
+    val all = expenseMovementCategories + incomeMovementCategories + historicalCategories
+    val candidates = if (income == null) all else all.filter { it.income == income }
+    val alias = when (key) { "materiales" -> "MATERIALES"; "equipos" -> "EQUIPAMIENTO"; else -> null }
+    return candidates.firstOrNull { it.id == alias || movementCategoryKey(it.id) == key || movementCategoryKey(it.label) == key }
 }
 
 /** Categoría para mostrar un valor guardado; los valores desconocidos se tratan como personalizados. */

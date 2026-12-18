@@ -65,7 +65,7 @@ fun HomeWorkspaceState.filesOwnedBy(selection: CatalogSelection): List<String> {
 /** Parte superior de la ficha: foto (cámara/galería) y botones de comunicación (WhatsApp/Email/llamar). */
 @Composable
 fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
-    templates: MessageTemplateStore) {
+    templates: MessageTemplateStore, onOpenAttachment: (HomeAttachment) -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (selection.kind) {
             CatalogKind.EMPLOYEES -> state.employees.firstOrNull { it.id == selection.id }?.let { e ->
@@ -83,7 +83,7 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
                 state.projects.firstOrNull { it.id == selection.id }?.let { project ->
                     val photos = state.attachments.filter { it.ownerKind == "PROYECTO" && it.ownerId == selection.id && it.type == "FOTO" }
                     val photo = photos.firstOrNull { it.category == "PORTADA" } ?: photos.firstOrNull()
-                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name)
+                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name, onOpen = { photo?.let(onOpenAttachment) })
                 }
             }
             else -> Unit
@@ -92,12 +92,12 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
 }
 
 @Composable
-private fun ProjectCover(title: String, kind: String, photoPath: String?, photoName: String?) {
+private fun ProjectCover(title: String, kind: String, photoPath: String?, photoName: String?, onOpen: () -> Unit) {
     if (photoPath != null) {
         LocalImage(photoPath, photoName ?: title,
             Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(14.dp)),
             contentScale = ContentScale.Crop, maxSide = 1100,
-            placeholder = { ProjectCoverPlaceholder(kind) })
+            placeholder = { ProjectCoverPlaceholder(kind) }, onClick = onOpen)
     } else ProjectCoverPlaceholder(kind)
 }
 
@@ -270,33 +270,24 @@ fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, workspace: Ho
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Resumen económico", style = MaterialTheme.typography.titleMedium)
             FinanceLine("Presupuesto acordado", budget?.let { "${"%.2f".format(it.amountCents / 100.0)} €" } ?: "Sin presupuesto")
-            FinanceLine("Cobrado", "${"%.2f".format(costs.income)} €")
-            costs.pendingIncome?.let { FinanceLine("Pendiente de cobro", "${"%.2f".format(it)} €") }
+            FinanceLine("Ingresos cobrados", "${"%.2f".format(costs.income)} €")
+            costs.pendingIncome?.let { FinanceLine("Pendiente del presupuesto", "${"%.2f".format(it)} €") }
             costs.collectionPercent?.let { percent ->
                 FinanceLine("Progreso de cobro", "${"%.1f".format(percent)} %")
                 LinearProgressIndicator(progress = { (percent / 100).coerceIn(0.0, 1.0).toFloat() }, modifier = Modifier.fillMaxWidth())
             }
             costs.excessIncome?.takeIf { it > 0 }?.let { FinanceLine("Exceso cobrado", "${"%.2f".format(it)} €") }
             HorizontalDivider()
-            FinanceLine("Personal (partes registrados)", if (state.hours.none { it.unidadTrabajoId == projectId }) "Sin partes" else "${"%.2f".format(costs.personnel)} €")
-            FinanceLine("Materiales utilizados", if (state.materialUses.none { it.unidadTrabajoId == projectId }) "Sin consumos" else "${"%.2f".format(costs.materials)} €")
             val expenses = state.movements.filter { it.projectId == projectId && !it.income }
             val possible = com.example.gestorempresa.ui.advanced.stats.possibleCostMatches(state).count { it.projectId == projectId }
             if (possible > 0) Text("$possible posible(s) coincidencia(s) sin vincular. Los importes se incluyen hasta que los revises.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             val independent = com.example.gestorempresa.ui.advanced.stats.unmatchedExpenses(state, expenses)
             val supplierCosts = independent.filter { it.supplierId != null }.sumOf { it.amountCents }
             val subcontractCosts = independent.filter { it.supplierId == null && (it.subcontractorId != null || it.category == "SUBCONTRATACIONES") }.sumOf { it.amountCents }
-            if (supplierCosts > 0) FinanceLine("Proveedores", "${"%.2f".format(supplierCosts / 100.0)} €")
-            if (subcontractCosts > 0) FinanceLine("Subcontrataciones", "${"%.2f".format(subcontractCosts / 100.0)} €")
-            FinanceLine("Otros gastos", "${"%.2f".format(costs.otherExpenses - (supplierCosts + subcontractCosts) / 100.0)} €")
-            listOf("PAGADO" to "Gastos pagados", "PENDIENTE" to "Gastos pendientes", "SIN_INDICAR" to "Gastos sin estado").forEach { (status, label) ->
-                val matches = expenses.filter { it.paymentStatus == status }
-                if (matches.isNotEmpty()) FinanceLine(label, "${"%.2f".format(matches.sumOf { it.amountCents } / 100.0)} €")
-            }
             FinanceLine("Costes registrados", "${"%.2f".format(costs.registeredExpenses)} €")
             FinanceLine("Resultado de gestión", "${"%+.2f".format(costs.result)} €", emphasized = true)
             var breakdown by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
-            listOf("Ingresos", "Personal", "Materiales", "Proveedores", "Subcontrataciones", "Otros gastos").forEach { category ->
+            listOf("Ingresos", "Personal", "Materiales", "Subcontrataciones", "Otros gastos").forEach { category ->
                 TextButton(onClick = { breakdown = if (breakdown == category) null else category }) { Text("Ver $category") }
                 if (breakdown == category) {
                     val lines = when (category) {

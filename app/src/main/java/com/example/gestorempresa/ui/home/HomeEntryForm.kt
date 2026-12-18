@@ -227,6 +227,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             if (state.loading) CircularProgressIndicator()
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error); Button(onClick = vm::retry) { Text("Reintentar") } }
             if (kind == "employee-new" || kind == "employee-edit") {
+                Text("Datos personales", style = MaterialTheme.typography.titleMedium)
                 EntryField("Nombre *", title, { title = it }, !saving)
                 EntryField("Apellidos *", surname, { surname = it }, !saving)
                 OutlinedTextField(dni, {
@@ -237,6 +238,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                     isError = attemptedSave && dniError != null,
                     supportingText = { if (attemptedSave && dniError != null) Text(dniError) },
                     modifier = Modifier.fillMaxWidth().focusRequester(dniFocus).bringIntoViewRequester(dniBringIntoView))
+                Text("Datos laborales", style = MaterialTheme.typography.titleMedium)
                 SavedCatalogTextField(
                     label = "Oficio *", value = trade, onChange = { trade = it }, enabled = !saving,
                     classification = "Clasificación · oficio",
@@ -244,9 +246,11 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 )
                 ChoiceField("Jornada", if (type == "FIJO") "COMPLETO" else type, listOf("COMPLETO", "PARCIAL"), !saving) { type = it }
                 Text(if (type == "PARCIAL") "Jornada parcial: horario reducido. Registra las horas realizadas desde Parte diario." else "Jornada completa. Registra las horas realizadas desde Parte diario.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Contacto", style = MaterialTheme.typography.titleMedium)
                 InternationalPhoneField(phoneRegion, phone, { phoneRegion = it.region; phone = it.number }, !saving, attemptedSave,
                     Modifier.focusRequester(phoneFocus).bringIntoViewRequester(phoneBringIntoView))
                 EntryField("Correo electrónico (opcional)", email, { email = it }, !saving)
+                Text("Residencia y documentación", style = MaterialTheme.typography.titleMedium)
                 EntryField("Salario base mensual (€) *", salary, { salary = it }, !saving)
                 OutlinedTextField(value = ssnField, onValueChange = { next ->
                     ssnField = digitOnlyFieldValue(next, 12)

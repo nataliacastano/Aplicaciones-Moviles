@@ -39,7 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Full-screen, free-form four-corner crop; the result remains temporary until the PDF is saved. */
+/** Optional rectangular crop; the result remains temporary until the PDF is saved. */
 @Composable
 fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: () -> Unit, initialPage: String? = null) {
     val context = LocalContext.current
@@ -50,8 +50,11 @@ fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: ()
     val initial = remember(path, initialPage) {
         runCatching {
             val values = org.json.JSONArray(File(initialPage + ".corners").readText())
-            List(8) { values.getDouble(it).toFloat() }
-        }.getOrNull() ?: listOf(.035f,.035f,.965f,.035f,.965f,.965f,.035f,.965f)
+            val points = List(8) { values.getDouble(it).toFloat() }
+            val l = minOf(points[0], points[6]); val r = maxOf(points[2], points[4])
+            val t = minOf(points[1], points[3]); val b = maxOf(points[5], points[7])
+            listOf(l,t,r,t,r,b,l,b)
+        }.getOrNull() ?: listOf(0f,0f,1f,0f,1f,1f,0f,1f)
     }
     var leftX by rememberSaveable(path) { mutableFloatStateOf(initial[0]) }
     var topY by rememberSaveable(path) { mutableFloatStateOf(initial[1]) }
@@ -68,7 +71,7 @@ fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: ()
     val effects = remember(initialPage) { runCatching { org.json.JSONArray(File(initialPage + ".effects").readText()) }.getOrNull() }
     var turns by rememberSaveable(path) { mutableIntStateOf(effects?.optInt(0) ?: 0) }
     var filter by rememberSaveable(path) { mutableStateOf(effects?.optString(1, "Original") ?: "Original") }
-    var preview by rememberSaveable(path) { mutableStateOf(false) }
+    var preview by rememberSaveable(path) { mutableStateOf(initialPage != null) }
     val previewImage by produceState<Bitmap?>(null, bitmap, corners, turns, filter, preview) {
         val source = bitmap
         value = if (!preview || source == null || !isValidDocumentQuadrilateral(corners)) null else withContext(Dispatchers.Default) {
@@ -86,26 +89,35 @@ fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: ()
     val scope = rememberCoroutineScope()
     val latestCorners by rememberUpdatedState(corners)
     val latestMove = rememberUpdatedState<(Int, DocumentCorner) -> Unit> { index, point ->
-        when (index) {
-            0 -> { leftX = point.x; topY = point.y }
-            1 -> { rightX = point.x; rightY = point.y }
-            2 -> { bottomRightX = point.x; bottomRightY = point.y }
-            else -> { bottomLeftX = point.x; bottomLeftY = point.y }
+        val x = point.x
+        val y = point.y
+        if (index == 0 || index == 3) {
+            leftX = x.coerceAtMost(rightX - .05f); bottomLeftX = leftX
+        } else {
+            rightX = x.coerceAtLeast(leftX + .05f); bottomRightX = rightX
+        }
+        if (index == 0 || index == 1) {
+            topY = y.coerceAtMost(bottomLeftY - .05f); rightY = topY
+        } else {
+            bottomLeftY = y.coerceAtLeast(topY + .05f); bottomRightY = bottomLeftY
         }
         error = null
     }
     val valid = isValidDocumentQuadrilateral(corners)
+    var cropping by rememberSaveable(path) { mutableStateOf(initialPage != null) }
 
     Dialog(onDismissRequest = { if (!working) onCancel() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth(.96f).widthIn(max = 920.dp).fillMaxHeight(.96f),
             shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Ajustar esquinas del documento", style = MaterialTheme.typography.titleLarge)
-                Text("Arrastra cada punto hasta una esquina de la página. El recorte corrige la perspectiva y conserva su orientación.",
+                Text("Vista previa de página", style = MaterialTheme.typography.titleLarge)
+                Text("Acepta la página completa o ajusta el recorte rectangular.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (preview) Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF202124)), contentAlignment = Alignment.Center) {
                     previewImage?.let { androidx.compose.foundation.Image(it.asImageBitmap(), "Resultado de la página", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) }
                         ?: CircularProgressIndicator()
+                } else if (!cropping) Box(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF202124)), contentAlignment = Alignment.Center) {
+                    bitmap?.let { androidx.compose.foundation.Image(it.asImageBitmap(), "Página completa", Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit) } ?: CircularProgressIndicator()
                 } else BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().background(Color(0xFF202124), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center) {
                     val image = bitmap
@@ -160,8 +172,7 @@ fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: ()
                                 drawCircle(Color.Black.copy(alpha = .55f), radius = 30.dp.toPx(), center = point)
                                 drawCircle(if (valid) Color(0xFF85F0C3) else Color(0xFFFF8B80), radius = 23.dp.toPx(), center = point)
                                 drawCircle(Color.White, radius = 9.dp.toPx(), center = point)
-                                drawContext.canvas.nativeCanvas.drawText("${index + 1}", point.x + 19.dp.toPx(), point.y - 20.dp.toPx(),
-                                    android.graphics.Paint().apply { color = android.graphics.Color.WHITE; textSize = 14.dp.toPx(); isFakeBoldText = true })
+
                             }
                         }
                     }
@@ -171,15 +182,16 @@ fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: ()
                         FilterChip(selected = filter == label, onClick = { filter = label; preview = true }, label = { Text(label) })
                     }
                 }
-                Row { TextButton(onClick = { turns = (turns + 1) % 4; preview = true }) { Text("Girar") }
-                    TextButton(onClick = { preview = !preview }, enabled = valid) { Text(if (preview) "Ajustar esquinas" else "Vista previa") } }
-                if (!valid) Text("Las esquinas deben rodear el documento sin cruzarse. Ajusta los puntos en orden.",
+                Row { TextButton(onClick = { cropping = !cropping; preview = false; if (!cropping) { leftX = 0f; topY = 0f; rightX = 1f; rightY = 0f; bottomRightX = 1f; bottomRightY = 1f; bottomLeftX = 0f; bottomLeftY = 1f } }) { Text(if (cropping) "Página completa" else "Recortar") }
+                    TextButton(onClick = { turns = (turns + 1) % 4; preview = true }) { Text("Girar") }
+                    TextButton(onClick = { preview = !preview }, enabled = valid) { Text(if (preview) "Volver al ajuste" else "Vista previa") } }
+                if (!valid) Text("El recorte debe tener un ancho y alto suficientes.",
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !working, onClick = {
-                        leftX = .035f; topY = .035f; rightX = .965f; rightY = .035f
-                        bottomRightX = .965f; bottomRightY = .965f; bottomLeftX = .035f; bottomLeftY = .965f
+                        leftX = 0f; topY = 0f; rightX = 1f; rightY = 0f
+                        bottomRightX = 1f; bottomRightY = 1f; bottomLeftX = 0f; bottomLeftY = 1f; cropping = false
                         error = null; turns = 0; filter = "Original"; preview = false
                     }) { Text("Restablecer") }
                     Spacer(Modifier.weight(1f))
@@ -194,10 +206,10 @@ fun DocumentPageCropDialog(path: String, onConfirm: (File) -> Unit, onCancel: ()
                                 onConfirm(requireNotNull(result))
                                 result = null
                             } catch (cancelled: CancellationException) { throw cancelled }
-                            catch (_: Exception) { error = "No se pudo ajustar la página. Revisa las cuatro esquinas e inténtalo otra vez." }
+                            catch (_: Exception) { error = "No se pudo ajustar la página. Revisa el recorte e inténtalo otra vez." }
                             finally { result?.let { store.discard(it.absolutePath) }; working = false }
                         }
-                    }) { Text(if (working) "Recortando…" else "Usar página") }
+                    }) { Text(if (working) "Guardando…" else "Aceptar página") }
                 }
             }
         }

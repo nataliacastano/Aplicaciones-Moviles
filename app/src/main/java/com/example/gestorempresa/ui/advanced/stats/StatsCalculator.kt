@@ -114,7 +114,7 @@ fun HomeWorkspaceState.projectCosts(projectId: Long): ProjectCosts {
         personnel = personnelCost,
         materials = materialsCost,
         otherExpenses = otherCost,
-        income = moves.filter { it.income }.sumOf { it.amountCents } / 100.0,
+        income = moves.sumOf { it.collectedCents } / 100.0,
         hours = hoursOf.sumOf { it.horasTrabajadas },
         registeredExpenses = personnelCost + materialsCost + otherCost,
         budget = projectBudgets.firstOrNull { it.projectId == projectId }?.amountCents?.div(100.0)
@@ -143,7 +143,11 @@ fun HomeWorkspaceState.monthlyValues(months: Int, today: LocalDate = LocalDate.n
             personnel = personnelCost,
             materials = materialCost,
             expenses = personnelCost + materialCost + otherCashExpenses,
-            income = m.filter { it.income }.sumOf { it.amountCents } / 100.0
+            income = movements.filter { it.income }.sumOf { move ->
+                if (move.collections.isEmpty()) {
+                    if (monthOf(move.periodEnd ?: move.date) == month) move.collectedCents else 0L
+                } else move.collections.filter { monthOf(it.date) == month }.sumOf { it.amountCents }
+            } / 100.0
         )
     }
 }
@@ -157,7 +161,7 @@ fun HomeWorkspaceState.workersByTrade(): List<Pair<String, Int>> =
 
 /** Ingresos de cada servicio o proyecto, solo los que tienen ingresos. */
 fun HomeWorkspaceState.incomeByProject(): List<Pair<String, Double>> =
-    projects.map { p -> p.titulo to movements.filter { it.projectId == p.id && it.income }.sumOf { it.amountCents } / 100.0 }
+    projects.map { p -> p.titulo to movements.filter { it.projectId == p.id }.sumOf { it.collectedCents } / 100.0 }
         .filter { it.second > 0 }.sortedByDescending { it.second }
 
 /** Horas trabajadas por cada trabajador en total, de más a menos. */

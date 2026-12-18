@@ -22,7 +22,7 @@ class ProjectFinanceTest {
         assertEquals(budget, json.decodeFromString(HomeProjectBudget.serializer(), budgetPayload))
     }
     private fun movement(cents: Long, income: Boolean = false, category: String = "OTRO") =
-        HomeMovement(projectId = 1, concept = "Prueba", amountCents = cents, income = income, date = "2026-12-01", category = category)
+        HomeMovement(projectId = 1, concept = "Prueba", amountCents = cents, income = income, date = "2026-12-01", category = category, paymentStatus = if (income) "COBRADO" else "SIN_INDICAR")
 
     @Test fun budgetIsNotIncomeAndResultsIncludeExpenses() {
         val state = HomeWorkspaceState(projectBudgets = listOf(HomeProjectBudget(1, 1_000_000)),

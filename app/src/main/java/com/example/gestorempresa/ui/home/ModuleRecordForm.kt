@@ -83,7 +83,9 @@ import kotlinx.coroutines.launch
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error); Button(onClick = vm::retry) { Text("Reintentar") } }
             when (route) {
                 "subcontractor-new", "supplier-new" -> {
+                    Text("Datos de la empresa", style = MaterialTheme.typography.titleMedium)
                     EntryField("Nombre comercial / empresa *", title, { title = it }, !saving)
+                    Text("Contacto", style = MaterialTheme.typography.titleMedium)
                     EntryField("Persona de contacto", contact, { contact = it }, !saving)
                     EntryField("CIF / DNI", tax, { tax = it }, !saving)
                     InternationalPhoneField(phoneRegion, phone, {
@@ -104,6 +106,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 "material-new" -> {
+                    Text("Datos del material", style = MaterialTheme.typography.titleMedium)
                     EntryField("Nombre del material *", title, { title = it }, !saving)
                     if (initialSupplierId == null) SelectionField("Proveedor *", supplierId, state.suppliers.map { it.id to it.nombreEmpresa }, !saving) { supplierId = it }
                     else Text("Proveedor: ${state.suppliers.firstOrNull { it.id == initialSupplierId }?.nombreEmpresa.orEmpty()}")

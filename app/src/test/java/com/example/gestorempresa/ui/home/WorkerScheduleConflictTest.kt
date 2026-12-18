@@ -5,6 +5,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkerScheduleConflictTest {
+    @Test fun weeklySplitAndExceptionsAreCheckedWithoutExpandingYears() {
+        assertEquals(420, plannedMinutes("08:00", "15:00"))
+        assertEquals(180, plannedMinutes("16:00", "19:00"))
+        assertNull(plannedMinutes("25:00", "19:00"))
+        assertEquals(38 * 60, 4 * (7 * 60) + 10 * 60)
+        val recurring = shift().copy(startDate = "2026-01-01", endDate = "9999-12-31", weekdays = "2")
+        val vacation = recurring.copy(id = 0, startDate = "2026-12-15", endDate = "2026-12-15",
+            weekdays = "", startTime = "00:00", endTime = "00:00", exceptionKind = "Vacaciones")
+        assertTrue(findShiftConflicts(vacation, listOf(recurring)).isNotEmpty())
+        assertTrue(findShiftConflicts(recurring, listOf(vacation)).isNotEmpty())
+    }
     private fun shift(date: String = "2026-12-17", start: String = "08:00", end: String = "15:00",
         worker: Long = 1, project: Long = 0) = HomeShift(workerKind = "EMPLEADO", workerId = worker,
         projectId = project, startDate = date, endDate = date, startTime = start, endTime = end)

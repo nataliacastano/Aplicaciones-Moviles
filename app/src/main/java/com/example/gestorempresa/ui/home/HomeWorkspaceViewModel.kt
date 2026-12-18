@@ -107,7 +107,13 @@ data class HomeWorkspaceState(
     /** Suma en céntimos de los movimientos registrados del mes (por la fecha de fin del periodo si la tiene). */
     fun registeredMonth(today: LocalDate, income: Boolean): Long {
         val month = YearMonth.from(today).toString()
-        return movements.filter { it.income == income && (it.periodEnd ?: it.date).startsWith(month) }.sumOf { it.amountCents }
+        return movements.filter { it.income == income }.sumOf { movement ->
+            if (!income) {
+                if ((movement.periodEnd ?: movement.date).startsWith(month)) movement.amountCents else 0L
+            } else if (movement.collections.isNotEmpty()) {
+                movement.collections.filter { it.date.startsWith(month) }.sumOf { it.amountCents }
+            } else if ((movement.periodEnd ?: movement.date).startsWith(month)) movement.collectedCents else 0L
+        }
     }
 }
 

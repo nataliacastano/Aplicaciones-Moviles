@@ -48,12 +48,19 @@ fun HomeScreen(
     onOpenEvent: (DueItem) -> Unit = {},
     onOpenCalendar: () -> Unit = { onSectionClick("calendar") },
     onOpenMovements: () -> Unit = { onSectionClick("movements") },
+    onOpenIncome: () -> Unit = onOpenMovements,
+    onOpenExpenses: () -> Unit = onOpenMovements,
+    onOpenPending: () -> Unit = onOpenMovements,
     quickRegistrationAvailable: Boolean = BuildConfig.DEBUG || BuildConfig.QUICK_REGISTRATION_ENABLED,
     today: LocalDate = LocalDate.now()
 ) {
     val observedState = homeViewModel?.state?.collectAsStateWithLifecycle()?.value
     val uiState = stateOverride ?: observedState?.summary("", "") ?: HomeUiState()
-    val events = remember(calendarItems, today) { upcomingEvents(calendarItems, today) }
+    val events = remember(calendarItems, today, uiState.listaAlertas) {
+        upcomingEvents(calendarItems.filterNot { event ->
+            uiState.listaAlertas.any { alert -> alert.titulo == event.title && alert.descripcion.contains(event.date.toString()) }
+        }, today)
+    }
 
     LazyColumn(
         modifier = modifier.testTag("home-list").fillMaxSize().background(MaterialTheme.colorScheme.background),
@@ -86,18 +93,6 @@ fun HomeScreen(
         }
 
         item {
-            SectionTitle("Acciones rápidas")
-            Spacer(Modifier.height(8.dp))
-            QuickActions(
-                onNuevoServicio = onNuevaObra,
-                onAnadirTrabajador = onAltaEmpleado,
-                onRegistrarMovimiento = onMovimiento,
-                onRegistroRapido = onQuickRegistrationClick,
-                registroRapidoDisponible = quickRegistrationAvailable
-            )
-        }
-
-        item {
             UpcomingEventsSection(events, onOpenEvent = onOpenEvent, onOpenCalendar = onOpenCalendar)
         }
 
@@ -106,7 +101,19 @@ fun HomeScreen(
                 ingresosCents = uiState.ingresosRegistradosCents,
                 gastosCents = uiState.gastosRegistradosCents,
                 periodo = uiState.periodoResumen,
-                onVerMovimientos = onOpenMovements
+                onVerMovimientos = onOpenMovements, onIngresos = onOpenIncome, onGastos = onOpenExpenses, onPendientes = onOpenPending
+            )
+        }
+
+        item {
+            SectionTitle("Acciones rápidas")
+            Spacer(Modifier.height(8.dp))
+            QuickActions(
+                onNuevoServicio = onNuevaObra,
+                onAnadirTrabajador = onAltaEmpleado,
+                onRegistrarMovimiento = onMovimiento,
+                onRegistroRapido = onQuickRegistrationClick,
+                registroRapidoDisponible = quickRegistrationAvailable
             )
         }
     }

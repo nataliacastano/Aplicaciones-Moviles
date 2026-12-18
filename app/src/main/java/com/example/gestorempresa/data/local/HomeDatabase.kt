@@ -30,8 +30,36 @@ data class HomeMovement(
     val supplierId: Long? = null,
     val subcontractorId: Long? = null,
     val materialUseId: Long? = null,
-    val workHoursId: Long? = null
-)
+    val workHoursId: Long? = null,
+    @ColumnInfo(defaultValue = "'[]'") val collectionsJson: String = "[]"
+) {
+    val collections: List<IncomeCollection> get() = runCatching {
+        Json.decodeFromString<List<IncomeCollection>>(collectionsJson)
+    }.getOrDefault(emptyList())
+    val collectedCents: Long get() = if (!income) 0 else if (collections.isNotEmpty())
+        collections.sumOf { it.amountCents } else if (paymentStatus == "COBRADO") amountCents else 0
+    val outstandingCents: Long get() = (amountCents - collectedCents).coerceAtLeast(0)
+    val collectionStatus: String get() = when {
+        collectedCents >= amountCents && amountCents > 0 -> "COBRADO"
+        collectedCents > 0 -> "PARCIAL"
+        paymentStatus == "SIN_INDICAR" -> "SIN_INDICAR"
+        else -> "PENDIENTE"
+    }
+}
+
+@Serializable
+data class IncomeCollection(val id: String, val date: String, val amountCents: Long)
+
+fun HomeMovement.withCollection(amount: Long, date: String, id: String = UUID.randomUUID().toString()): HomeMovement {
+    require(income && amount > 0 && amount <= outstandingCents) { "El cobro debe ser positivo y no superar el pendiente." }
+    java.time.LocalDate.parse(date)
+    require(collections.none { it.id == id })
+    val previous = if (collections.isEmpty() && collectedCents > 0)
+        listOf(IncomeCollection("historico", this.date, collectedCents)) else collections
+    val updated = previous + IncomeCollection(id, date, amount)
+    return copy(collectionsJson = Json.encodeToString(updated),
+        paymentStatus = if (updated.sumOf { it.amountCents } == amountCents) "COBRADO" else "PARCIAL")
+}
 
 @Entity(tableName = "home_project_budgets")
 @Serializable
@@ -158,7 +186,7 @@ interface HomeDao {
      */
     @Transaction suspend fun saveMovementWithReceipts(value: HomeMovement, newReceipts: List<HomeAttachment>,
         removedReceiptIds: Set<Long> = emptySet(), base: HomeMovement? = null, overwriteConflicts: Boolean = false): Pair<Long, List<String>> {
-        val movementId = if (value.id > 0 && movementExists(value.id)) {
+        val movementId = if (value.id > 0) {
             val latest = movementOnce(value.id) ?: throw IllegalStateException("El movimiento ya no existe")
             val opened = base ?: throw ConcurrentRecordEditException(listOf("registro"))
             val merged = mergeMovementEdit(opened, value, latest, overwriteConflicts)
@@ -284,6 +312,26 @@ interface HomeDao {
         require(values.none { com.example.gestorempresa.ui.home.findShiftConflicts(it, existing).isNotEmpty() }) {
             "Hay horarios que se solapan. Revisa las asignaciones antes de guardar."
         }
+        values.forEach { addShift(it) }
+    }
+    @Transaction suspend fun saveShiftExceptions(values: List<HomeShift>) {
+        require(values.isNotEmpty())
+        val existing = shifts().first()
+        require(values.none { value -> existing.any { it.exceptionKind.isNotBlank() && it.exceptionKind != "PLANTILLA" &&
+            it.workerKind == value.workerKind && it.workerId == value.workerId && it.startDate == value.startDate } })
+        values.forEach { addShift(it) }
+    }
+    @Transaction suspend fun updateShiftException(base: HomeShift, value: HomeShift) {
+        val current = shiftOnce(base.id) ?: throw ConcurrentRecordEditException(listOf("excepción eliminada"))
+        if (current != base) throw ConcurrentRecordEditException(listOf("excepción"))
+        require(shifts().first().none { it.id != value.id && it.exceptionKind.isNotBlank() && it.exceptionKind != "PLANTILLA" &&
+            it.workerKind == value.workerKind && it.workerId == value.workerId && it.startDate == value.startDate })
+        updateShift(value)
+    }
+    @Transaction suspend fun replaceShiftTemplate(name: String, values: List<HomeShift>) {
+        require(name.isNotBlank() && values.isNotEmpty())
+        shifts().first().filter { it.exceptionKind == "PLANTILLA" && it.templateName == name }
+            .forEach { deleteShift(it.id) }
         values.forEach { addShift(it) }
     }
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedShift(value: HomeShift)
@@ -551,7 +599,7 @@ private suspend inline fun <reified T> HomeDao.queueLocalDeletion(kind: String, 
     @Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
     RegistroHorasEntity::class, HomeMovement::class, SubcontratadoEntity::class, ProveedorEntity::class,
     MaterialEntity::class, HomeWorkerMeta::class, HomeAssignment::class, HomeObligation::class,
-    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 16, exportSchema = true,
+    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 17, exportSchema = true,
     // 3 → 4 solo crea las tablas de adjuntos y de consumo de materiales (funciones avanzadas).
     // 5 → 6 crea la tabla de ubicaciones de las zonas laborales.
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 5, to = 6)])
@@ -571,7 +619,7 @@ abstract class HomeDatabase : RoomDatabase() {
                 }
                 Room.databaseBuilder(context.applicationContext, HomeDatabase::class.java,
                     databaseName).addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
-                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14, HOME_MIGRATION_14_15, HOME_MIGRATION_15_16).build()
+                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14, HOME_MIGRATION_14_15, HOME_MIGRATION_15_16, HOME_MIGRATION_16_17).build()
             }
         }
     }
@@ -659,5 +707,13 @@ private val HOME_MIGRATION_15_16 = object : Migration(15, 16) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE movimientos ADD COLUMN materialUseId INTEGER")
         db.execSQL("ALTER TABLE movimientos ADD COLUMN workHoursId INTEGER")
+    }
+}
+
+private val HOME_MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN collectionsJson TEXT NOT NULL DEFAULT '[]'")
+        db.execSQL("ALTER TABLE home_shifts ADD COLUMN templateName TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE home_shifts ADD COLUMN exceptionKind TEXT NOT NULL DEFAULT ''")
     }
 }

@@ -98,6 +98,13 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
         item { SelectionField("Filtrar trabajador", workerFilter ?: 0L, listOf(0L to "Todos") + workers, !saving) { workerFilter = it.takeIf { id -> id != 0L } } }
         item { SelectionField("Filtrar servicio/proyecto", projectFilter ?: 0L, listOf(0L to "Todos") + state.projects.map { it.id to it.titulo }, !saving) { projectFilter = it.takeIf { id -> id != 0L } } }
         item { Text("Turnos · ${range.first} — ${range.second}", style = MaterialTheme.typography.titleMedium) }
+        item {
+            val total = plannedMonth(state.shifts.filter { it.exceptionKind != "PLANTILLA" &&
+                it.workerKind == workerKindFilter && (workerFilter == null || it.workerId == workerFilter) &&
+                (projectFilter == null || it.projectId == projectFilter) }, java.time.YearMonth.from(selectedDate))
+            Text("Mes · ${total.minutes / 60.0} h planificadas · ${total.workingDays} días laborables",
+                style = MaterialTheme.typography.bodyMedium)
+        }
         if (shifts.isEmpty()) item { Text("No hay turnos planificados en este periodo.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(shifts.distinctBy { it.id }, key = { "shift-${it.id}" }) { shift ->
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -338,6 +345,16 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
 }
 
 internal fun findShiftConflicts(candidate: HomeShift, existing: List<HomeShift>): List<HomeShift> = existing.filter { other ->
+    if (candidate.exceptionKind == "PLANTILLA" || other.exceptionKind == "PLANTILLA") return@filter false
+    // A day off conflicts with every shift on that date, regardless of its hours.
+    if (candidate.exceptionKind.isNotBlank() || other.exceptionKind.isNotBlank()) {
+        if (other.workerKind != candidate.workerKind || other.workerId != candidate.workerId ||
+            (candidate.id != 0L && candidate.id == other.id)) return@filter false
+        val special = if (candidate.exceptionKind.isNotBlank()) candidate else other
+        val regular = if (special === candidate) other else candidate
+        val day = runCatching { LocalDate.parse(special.startDate) }.getOrNull() ?: return@filter false
+        return@filter regular.occursOn(day)
+    }
     if ((other.id == candidate.id && candidate.id != 0L) || other.workerKind != candidate.workerKind || other.workerId != candidate.workerId) return@filter false
     val candidateStart = runCatching { LocalDate.parse(candidate.startDate) }.getOrNull() ?: return@filter false
     val candidateEnd = runCatching { LocalDate.parse(candidate.endDate) }.getOrNull() ?: return@filter false
@@ -347,7 +364,9 @@ internal fun findShiftConflicts(candidate: HomeShift, existing: List<HomeShift>)
     val last = minOf(candidateEnd, otherEnd.plusDays(1))
     if (first > last) return@filter false
     var day = first
-    val end = last
+    // Both recurrences repeat every seven days. One full week covers every
+    // weekday pairing, including shifts crossing midnight.
+    val end = minOf(last, first.plusDays(7))
     var overlap = false
     while (!day.isAfter(end) && !overlap) {
         if (candidate.occursOn(day)) {

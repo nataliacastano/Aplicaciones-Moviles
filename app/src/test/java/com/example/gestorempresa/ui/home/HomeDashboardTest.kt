@@ -45,7 +45,7 @@ class HomeDashboardTest {
             projects = listOf(project(1)),
             hours = listOf(RegistroHorasEntity(1, 1, 1, fecha = "2026-12-02", horasTrabajadas = 5.0, costeHoraAplicado = 10.0)),
             movements = listOf(
-                HomeMovement(1, 1, "Cobro", 10_010, true, "2026-12-03"),
+                HomeMovement(1, 1, "Cobro", 10_010, true, "2026-12-03", paymentStatus = "COBRADO"),
                 HomeMovement(2, GENERAL_MOVEMENT_PROJECT_ID, "Seguro", 2_020, false, "2026-12-04", category = "Seguros"),
                 HomeMovement(3, 1, "Anterior", 50_000, true, "2026-11-30")),
             loading = false)

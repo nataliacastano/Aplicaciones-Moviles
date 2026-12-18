@@ -2,6 +2,7 @@ package com.example.gestorempresa.data.local
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
 import kotlinx.serialization.Serializable
 
 /** Turno planificado. No representa horas trabajadas: esas siguen guardándose en RegistroHorasEntity. */
@@ -17,7 +18,9 @@ data class HomeShift(
     /** Días ISO 1..7 separados por comas. Vacío significa una única fecha. */
     val weekdays: String = "",
     val startTime: String,
-    val endTime: String
+    val endTime: String,
+    @ColumnInfo(defaultValue = "''") val templateName: String = "",
+    @ColumnInfo(defaultValue = "''") val exceptionKind: String = ""
 ) {
     fun occursOn(date: java.time.LocalDate): Boolean {
         val text = date.toString()

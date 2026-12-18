@@ -14,10 +14,42 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.SQLiteMode
 import org.json.JSONObject
 
+// Exported Room schemas store indexes separately from CREATE TABLE. Recreate both
+// when building an old database, just as a database originally created by Room does.
+private fun createSchemaTable(db: android.database.sqlite.SQLiteDatabase, table: JSONObject) {
+    val name = table.getString("tableName")
+    fun expand(sql: String) = sql.replace("${'$'}{TABLE_NAME}", name)
+    db.execSQL(expand(table.getString("createSql")))
+    val indices = table.optJSONArray("indices") ?: return
+    for (i in 0 until indices.length()) db.execSQL(expand(indices.getJSONObject(i).getString("createSql")))
+}
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
-@SQLiteMode(SQLiteMode.Mode.LEGACY)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
 class HomeDatabaseTest {
+    @Test fun migratesSixteenToSeventeenWithoutInventingCollections() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "home_empresa_900129.db"
+        val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/16.json")!!
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        context.getDatabasePath(name).parentFile?.mkdirs()
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) createSchemaTable(db, tables.getJSONObject(i))
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date) VALUES (10,20,'Histórico',12345,1,'2026-12-01')")
+            db.execSQL("INSERT INTO home_shifts (id,workerKind,workerId,projectId,startDate,endDate,weekdays,startTime,endTime) VALUES (11,'EMPLEADO',1,20,'2026-12-01','2026-12-31','1','08:00','15:00')")
+            db.version = 16
+        }
+        val dao = HomeDatabase.forCompany(context, 900129L).homeDao()
+        val movement = dao.movements().first().single()
+        assertEquals(12345L, movement.amountCents)
+        assertEquals("SIN_INDICAR", movement.paymentStatus)
+        assertEquals(0L, movement.collectedCents)
+        assertEquals("", dao.shifts().first().single().templateName)
+    }
     @Test fun migratesFifteenToSixteenPreservingMovements() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "home_empresa_900127.db"
@@ -28,7 +60,7 @@ class HomeDatabaseTest {
             val tables = schema.getJSONArray("entities")
             for (i in 0 until tables.length()) {
                 val table = tables.getJSONObject(i)
-                db.execSQL(table.getString("createSql").replace("$" + "{TABLE_NAME}", table.getString("tableName")))
+                createSchemaTable(db, table)
             }
             val setup = schema.getJSONArray("setupQueries")
             for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
@@ -52,7 +84,7 @@ class HomeDatabaseTest {
             val tables = schema.getJSONArray("entities")
             for (i in 0 until tables.length()) {
                 val table = tables.getJSONObject(i)
-                db.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                createSchemaTable(db, table)
             }
             val setup = schema.getJSONArray("setupQueries")
             for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
@@ -69,7 +101,7 @@ class HomeDatabaseTest {
     }
     @Test fun projectBudgetAndClientPersistAndEditTogether() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dao = HomeDatabase.forCompany(context, 900125L).homeDao()
+        val dao = HomeDatabase.forCompany(context, 900128L).homeDao()
         val draft = UnidadTrabajoEntity(titulo = "Servicio de prueba", tipo = "SERVICIO",
             clienteNombre = "Cliente inicial", direccionUbicacion = "Murcia", fechaInicio = "2026-12-01")
         val id = dao.addProjectWithBudget(draft, 1_000_000)
@@ -93,7 +125,7 @@ class HomeDatabaseTest {
             val tables = schema.getJSONArray("entities")
             for (i in 0 until tables.length()) {
                 val table = tables.getJSONObject(i)
-                old.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                createSchemaTable(old, table)
             }
             val setup = schema.getJSONArray("setupQueries")
             for (i in 0 until setup.length()) old.execSQL(setup.getString(i))
@@ -123,7 +155,7 @@ class HomeDatabaseTest {
 
     @Test fun migratesSchemaFourteenWithHistoricalBusinessRecords() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val companyId = 900025L
+        val companyId = 900125L
         val databaseName = "home_empresa_$companyId.db"
         val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/14.json")!!
             .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
@@ -132,7 +164,7 @@ class HomeDatabaseTest {
             val tables = schema.getJSONArray("entities")
             for (i in 0 until tables.length()) {
                 val table = tables.getJSONObject(i)
-                old.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                createSchemaTable(old, table)
             }
             val setup = schema.getJSONArray("setupQueries")
             for (i in 0 until setup.length()) old.execSQL(setup.getString(i))
@@ -177,7 +209,7 @@ class HomeDatabaseTest {
             val tables = schema.getJSONArray("entities")
             for (i in 0 until tables.length()) {
                 val table = tables.getJSONObject(i)
-                old.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+                createSchemaTable(old, table)
             }
             val queries = schema.getJSONArray("setupQueries")
             for (i in 0 until queries.length()) old.execSQL(queries.getString(i))
