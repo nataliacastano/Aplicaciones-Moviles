@@ -102,6 +102,7 @@ fun SettingsContent(
     var confirmarCierre by rememberSaveable { mutableStateOf(false) }
     var confirmarPassword by rememberSaveable { mutableStateOf(false) }
     var mostrarGuia by rememberSaveable { mutableStateOf(false) }
+    var mostrarAyuda by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier,
@@ -119,7 +120,8 @@ fun SettingsContent(
         ) {
             Text("Ajustes", style = MaterialTheme.typography.headlineMedium)
             OutlinedButton(onClick = { openQuickRegistrationWeb(context) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir Registro rápido web") }
-            OutlinedButton(onClick = { mostrarGuia = true }, modifier = Modifier.fillMaxWidth()) { Text("Abrir guía de uso") }
+            OutlinedButton(onClick = { mostrarGuia = true }) { Text("Guía de uso") }
+            TextButton(onClick = { mostrarAyuda = true }) { Text("ⓘ Centro de ayuda") }
             Column(Modifier.bringIntoViewRequester(notificationsAnchor)) {
                 SeccionNotificaciones(state.ajustes, onAvisosVencimientos, onDiasAntelacion, onAvisosTareas)
                 if (!notificacionesPermitidas) Text("Las notificaciones están desactivadas en Android.")
@@ -136,7 +138,7 @@ fun SettingsContent(
                 onCerrarSesion = { confirmarCierre = true }
             ) }
             Text(
-                "Gestor Empresa · versión ${BuildConfig.VERSION_NAME}",
+                "GestiPro · versión ${BuildConfig.VERSION_NAME}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -161,17 +163,47 @@ fun SettingsContent(
             dismissButton = { TextButton(onClick = { confirmarCierre = false }) { Text("Cancelar") } }
         )
     }
+    if (mostrarAyuda) {
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+        val email = "gestionamostuempresa26@gmail.com"
+        var aviso by remember { mutableStateOf<String?>(null) }
+        AlertDialog(onDismissRequest = { mostrarAyuda = false }, title = { Text("Centro de ayuda") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("¿Necesitas ayuda con GestiPro? Si tienes algún problema, duda o sugerencia, no dudes en ponerte en contacto con nosotros. Estaremos encantados de ayudarte.")
+                Text(email)
+                TextButton(onClick = {
+                    val intent = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:" + email))
+                        .putExtra(Intent.EXTRA_SUBJECT, "Consulta sobre GestiPro")
+                    runCatching { context.startActivity(intent) }.onFailure { aviso = "No hay una aplicación de correo compatible. Copia la dirección." }
+                }) { Text("Contactar por correo electrónico") }
+                TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(email)); aviso = "Dirección copiada." }) { Text("Copiar dirección") }
+                TextButton(onClick = { mostrarAyuda = false; mostrarGuia = true }) { Text("Consultar guía de uso") }
+                Text("Versión ${BuildConfig.VERSION_NAME}")
+                aviso?.let { Text(it) }
+            } }, confirmButton = { TextButton(onClick = { mostrarAyuda = false }) { Text("Cerrar") } })
+    }
     if (mostrarGuia) AlertDialog(onDismissRequest = { mostrarGuia = false },
         title = { Text("Guía de uso") },
         text = { Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            GuiaUsoItem("1. Empieza por Inicio", "Los avisos vencidos aparecen primero. La agenda muestra fechas registradas; los accesos rápidos llevan a las tareas más habituales.")
-            GuiaUsoItem("2. Registra el equipo", "Crea empleados y subcontratados, completa su ficha y añade zonas laborales. La dirección personal es un dato distinto.")
-            GuiaUsoItem("3. Organiza los servicios", "Crea un servicio para una actividad concreta o un proyecto para trabajos relacionados. En su ficha puedes asignar personal y registrar materiales.")
-            GuiaUsoItem("4. Planifica y registra", "Los turnos y horarios son planificación. Usa Parte diario para cargar las horas realmente trabajadas.")
-            GuiaUsoItem("5. Consulta los documentos", "Desde cada ficha puedes adjuntar, abrir, sustituir o borrar documentos. Una fecha de caducidad es opcional; si la indicas, se incluye en avisos y calendario.")
-            GuiaUsoItem("6. Entiende los importes", "El presupuesto acordado no es un cobro. Registra cada ingreso y gasto; el resultado de gestión descuenta partes, materiales usados y otros gastos.")
-            GuiaUsoItem("7. Contacta al equipo", "Mensajería ofrece textos frecuentes distintos para personal y proveedores. Revisa el mensaje antes de abrir WhatsApp o el correo.")
-            GuiaUsoItem("Datos entre dispositivos", "Los registros operativos se sincronizan si la cuenta está vinculada. Las fotos y documentos todavía se guardan en el móvil donde se añaden.")
+            GuiaUsoItem("Primeros pasos", "Abre Inicio. Consulta los avisos y pulsa una sección del menú para ver sus registros.")
+            GuiaUsoItem("Empresas y usuarios", "Inicia sesión con tu cuenta. En Perfil consulta y edita tus datos de administrador.")
+            GuiaUsoItem("Proyectos y servicios", "Abre Proyectos y servicios y pulsa Añadir. Introduce el nombre y la ubicación. Guarda y abre la ficha.")
+            GuiaUsoItem("Clientes", "Al crear o editar un proyecto o servicio, escribe el nombre en Cliente si lo necesitas. Guarda los cambios.")
+            GuiaUsoItem("Trabajadores", "Abre Empleados o Subcontratistas. Añade una ficha y completa sus datos. Desde la ficha puedes editarla.")
+            GuiaUsoItem("Horarios y calendario laboral", "Abre un empleado y pulsa Asignar horario laboral. Selecciona trabajadores, fechas y tramos. Consulta los turnos en el calendario. Registra horas reales en Parte diario.")
+            GuiaUsoItem("Materiales", "Abre Materiales y añade un material con su proveedor. Desde un proyecto registra su uso.")
+            GuiaUsoItem("Resumen económico", "Abre una ficha y entra en Resumen económico. Consulta el desglose y registra ingresos o gastos.")
+            GuiaUsoItem("Presupuestos", "Al crear o editar un proyecto o servicio, introduce el presupuesto acordado si existe. El presupuesto no genera un ingreso cobrado.")
+            GuiaUsoItem("Proveedores", "Abre Proveedores y pulsa Añadir. Consulta su ficha para editar los datos o preparar un mensaje.")
+            GuiaUsoItem("Subcontratistas", "Abre Subcontratistas. Crea una ficha y consulta sus datos de contacto y documentación.")
+            GuiaUsoItem("Documentos y escáner", "Abre la sección Documentos de una ficha. Elige cámara, galería o PDF. Revisa las páginas antes de confirmar.")
+            GuiaUsoItem("Fotografías", "Desde la ficha elige cámara o galería. Ajusta el encuadre y confirma. Para sustituir o eliminar, utiliza las acciones de la fotografía.")
+            GuiaUsoItem("Mensajería", "Abre una ficha con contacto válido. Prepara un mensaje libre o combinado y revísalo antes de abrir WhatsApp o correo.")
+            GuiaUsoItem("Mapas", "Abre el mapa desde el menú. Selecciona un proyecto con ubicación para consultar su posición. La carga del mapa requiere conexión.")
+            GuiaUsoItem("Registro rápido", "Abre Registro rápido desde el menú. Genera y comparte una invitación. Confirma la solicitud y revisa los registros pendientes.")
+            GuiaUsoItem("Sincronización", "Con la cuenta vinculada, conecta ambos dispositivos a Internet. Revisa el estado de sincronización y los conflictos. Las fotos y documentos se conservan localmente.")
+            GuiaUsoItem("Configuración", "Abre Ajustes para cambiar el tema y las preferencias de avisos.")
+            GuiaUsoItem("Centro de ayuda", "Abre Ajustes y Centro de ayuda. Copia la dirección o abre el borrador de correo para escribir tu consulta.")
         } },
         confirmButton = { Button(onClick = { mostrarGuia = false }) { Text("Cerrar") } })
 }
@@ -179,8 +211,9 @@ fun SettingsContent(
 @Composable
 private fun GuiaUsoItem(titulo: String, descripcion: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(titulo, style = MaterialTheme.typography.titleSmall)
-        Text(descripcion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        TextButton(onClick = { expanded = !expanded }) { Text((if (expanded) "▾ " else "▸ ") + titulo) }
+        if (expanded) Text(descripcion, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

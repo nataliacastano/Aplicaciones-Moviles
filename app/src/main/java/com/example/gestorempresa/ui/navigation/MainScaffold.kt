@@ -303,6 +303,7 @@ private fun TutorialInicialDialog(onFinish: () -> Unit) {
     AlertDialog(onDismissRequest = onFinish,
         title = { Text("Bienvenida · $titulo") },
         text = { Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            LinearProgressIndicator(progress = { (paso + 1).toFloat() / pasos.size }, modifier = Modifier.fillMaxWidth())
             Text("Paso ${paso + 1} de ${pasos.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
             Text(texto)
         } },

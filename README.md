@@ -1,4 +1,4 @@
-# Gestor Empresa
+# GestiPro
 
 Aplicación Android para organizar la gestión diaria de una empresa: personal, servicios y proyectos, proveedores, materiales, planificación, documentación y movimientos económicos.
 

@@ -200,8 +200,8 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (expanded) "Otras funciones · Ocultar" else "Otras funciones · Mapa, fotos y resumen económico")
+                        OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (expanded) "▴ Otras funciones · Ocultar" else "▾ Otras funciones · Mapa y fotos")
                         }
                         ProjectCommunication(project.id, state, templates)
                         if (expanded) {

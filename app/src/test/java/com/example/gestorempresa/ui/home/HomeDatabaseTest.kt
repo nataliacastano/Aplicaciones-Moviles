@@ -121,6 +121,54 @@ class HomeDatabaseTest {
         assertTrue(dao.pendingSyncDeletions().isEmpty())
     }
 
+    @Test fun migratesSchemaFourteenWithHistoricalBusinessRecords() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val companyId = 900025L
+        val databaseName = "home_empresa_$companyId.db"
+        val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/14.json")!!
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        context.getDatabasePath(databaseName).parentFile?.mkdirs()
+        context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { old ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) {
+                val table = tables.getJSONObject(i)
+                old.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) old.execSQL(setup.getString(i))
+            old.execSQL("INSERT INTO empleados (id,nombre,apellidos,dni,telefono,email,oficio,tipoEmpleado,salarioBase,lugarResidencia,direccionPersonal,fotoUrl,activo,numeroSeguridadSocial) VALUES (710,'Migrado','Empleado','','','','Pintora','COMPLETO',18.5,'Murcia','Calle prueba',NULL,1,'')")
+            old.execSQL("INSERT INTO unidades_trabajo (id,titulo,tipo,clienteNombre,direccionUbicacion,latitud,longitud,estado,fechaInicio,fechaFin) VALUES (720,'Migrado proyecto','PROYECTO','','Murcia',NULL,NULL,'ACTIVO','2026-12-01',NULL)")
+            old.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date,category,periodType,periodStart,periodEnd,notes) VALUES (730,720,'Ingreso de prueba',25000,1,'2026-12-02','VENTAS','OPERACION',NULL,NULL,'conservar')")
+            old.execSQL("INSERT INTO registros_horas (id,unidadTrabajoId,empleadoId,subcontratadoId,fecha,horasTrabajadas,costeHoraAplicado) VALUES (740,720,710,NULL,'2026-12-02',7.5,18.5)")
+            old.execSQL("INSERT INTO proveedores (id,nombreEmpresa,cif,telefono,email,personaContacto) VALUES (750,'Proveedor migrado','','','','')")
+            old.execSQL("INSERT INTO materiales (id,proveedorId,nombreMaterial,unidadMedida,precioUnitario) VALUES (760,750,'Material migrado','kg',3.25)")
+            old.execSQL("INSERT INTO home_project_budgets (projectId,amountCents,notes) VALUES (720,88000,'presupuesto')")
+            old.execSQL("INSERT INTO quick_registration_imports (submissionId,category,localRecordId,importedAtMillis) VALUES ('submission-migration-test','SERVICES',720,1000)")
+            old.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date,category) VALUES (731,720,'Gasto histórico',15000,0,'2026-12-02','MATERIALES')")
+            old.execSQL("INSERT INTO subcontratados (id,nombreComercial,personaContacto,cifDni,telefono,email,oficio,tarifaHoraPorDefecto,activo) VALUES (770,'Equipo prueba','','','','','Oficio',20,1)")
+            old.execSQL("INSERT INTO home_shifts (id,workerKind,workerId,projectId,startDate,endDate,weekdays,startTime,endTime) VALUES (780,'EMPLEADO',710,720,'2026-12-02','2026-12-02','','08:00','15:00')")
+            old.execSQL("INSERT INTO home_attachments (id,ownerKind,ownerId,type,category,name,path,mimeType,createdAt) VALUES (790,'PROYECTO',720,'DOCUMENTO','OTRO','prueba.pdf','/test/prueba.pdf','application/pdf','2026-12-02')")
+            old.version = 14
+        }
+
+        val dao = HomeDatabase.forCompany(context, companyId).homeDao()
+        assertEquals("Migrado Empleado", dao.employees().first().single().let { "${it.nombre} ${it.apellidos}" })
+        assertEquals("Migrado proyecto", dao.projects().first().single().titulo)
+        assertEquals("Ingreso de prueba", dao.movements().first().first { it.id == 730L }.concept)
+        assertEquals(25000L, dao.movements().first().first { it.id == 730L }.amountCents)
+        assertEquals(7.5, dao.hours().first().single().horasTrabajadas, 0.001)
+        assertEquals("Proveedor migrado", dao.suppliers().first().single().nombreEmpresa)
+        assertEquals("Material migrado", dao.materials().first().single().nombreMaterial)
+        assertEquals(88000L, dao.projectBudgets().first().single().amountCents)
+        assertEquals("submission-migration-test", dao.quickImport("submission-migration-test")?.submissionId)
+        assertEquals(15000L, dao.movements().first().first { it.id == 731L }.amountCents)
+        assertEquals("SIN_INDICAR", dao.movements().first().first { it.id == 731L }.paymentStatus)
+        assertEquals("Equipo prueba", dao.subcontractors().first().single().nombreComercial)
+        assertEquals(780L, dao.shifts().first().single().id)
+        assertEquals("/test/prueba.pdf", dao.attachments().first().single().path)
+        assertTrue(dao.pendingSyncDeletions().isEmpty())
+    }
+
     @Test fun migratesVersionOneWithoutLosingEmployees() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/1.json")!!.bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
