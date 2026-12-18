@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -48,7 +49,7 @@ import java.io.File
  */
 @Composable
 fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: AttachmentStorage, onBack: () -> Unit,
-    photoFiles: List<HomeAttachment> = listOf(file), onDelete: ((HomeAttachment) -> Unit)? = null) {
+    photoFiles: List<HomeAttachment> = listOf(file), onEditPhoto: ((HomeAttachment) -> Unit)? = null, onDelete: ((HomeAttachment) -> Unit)? = null) {
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
     val photos = remember(photoFiles, file.id) { photoFiles.ifEmpty { listOf(file) } }
@@ -73,6 +74,7 @@ fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: Att
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = availability == AttachmentAvailability.LOCAL, onClick = { openExternally(context, storage, activeFile, share = false) }) { Text("Abrir con…") }
                 OutlinedButton(enabled = availability == AttachmentAvailability.LOCAL, onClick = { openExternally(context, storage, activeFile, share = true) }) { Text("Compartir") }
+                if (activeFile.type == "FOTO" && availability == AttachmentAvailability.LOCAL && onEditPhoto != null) TextButton(onClick = { onEditPhoto(activeFile) }) { Text("Editar") }
                 if (onDelete != null) TextButton(onClick = { confirmDelete = true }) { Text("Borrar") }
             }
         }
@@ -80,7 +82,7 @@ fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: Att
             when {
                 availability != AttachmentAvailability.LOCAL -> Text(attachmentAvailabilityLabel(availability), Modifier.padding(16.dp))
                 activeFile.type == "FOTO" -> HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize()) { page ->
-                    ZoomablePhoto(photos[page])
+                    ZoomablePhoto(photos[page].path, photos[page].name)
                 }
                 !File(activeFile.path).isFile -> Text("El archivo ya no está disponible en este dispositivo.", Modifier.padding(16.dp))
                 activeFile.mimeType == "application/pdf" -> PdfPages(activeFile.path)
@@ -97,25 +99,25 @@ fun AttachmentViewerScreen(file: HomeAttachment, ownerName: String, storage: Att
 }
 
 @Composable
-private fun ZoomablePhoto(file: HomeAttachment) {
-    var scale by remember(file.id) { mutableFloatStateOf(1f) }
-    var offsetX by remember(file.id) { mutableFloatStateOf(0f) }
-    var offsetY by remember(file.id) { mutableFloatStateOf(0f) }
+fun ZoomablePhoto(path: String, name: String) {
+    var scale by remember(path) { mutableFloatStateOf(1f) }
+    var offsetX by remember(path) { mutableFloatStateOf(0f) }
+    var offsetY by remember(path) { mutableFloatStateOf(0f) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (File(file.path).isFile) {
-            var decoded by remember(file.path) { mutableStateOf(false) }
-            val bitmap by produceState<Bitmap?>(null, file.path) {
-                value = withContext(Dispatchers.IO) { com.example.gestorempresa.data.media.decodePhotoBitmap(file.path, 2560) }
+        if (File(path).isFile) {
+            var decoded by remember(path) { mutableStateOf(false) }
+            val bitmap by produceState<Bitmap?>(null, path) {
+                value = withContext(Dispatchers.IO) { com.example.gestorempresa.data.media.decodePhotoBitmap(path, 2560) }
                 decoded = true
             }
-            bitmap?.let { image -> Image(image.asImageBitmap(), file.name,
-                Modifier.fillMaxSize().pointerInput(file.id) {
+            bitmap?.let { image -> Image(image.asImageBitmap(), name,
+                Modifier.fillMaxSize().pointerInput(path) {
                     detectTransformGestures { _, pan, zoom, _ ->
                         scale = (scale * zoom).coerceIn(1f, 6f)
                         offsetX = if (scale == 1f) 0f else offsetX + pan.x
                         offsetY = if (scale == 1f) 0f else offsetY + pan.y
                     }
-                }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
+                }.pointerInput(path) { detectTapGestures(onDoubleTap = { scale = 1f; offsetX = 0f; offsetY = 0f }) }.graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
                 contentScale = ContentScale.Fit) }
             if (decoded && bitmap == null) Text("No se puede abrir esta fotografía. Selecciona otra copia.", Modifier.padding(16.dp))
         } else Text("La fotografía ya no está disponible en este dispositivo.", Modifier.padding(16.dp))
@@ -147,7 +149,7 @@ fun openExternally(context: android.content.Context, storage: AttachmentStorage,
 
 /** Muestra cada página del PDF como imagen, renderizándolas solo cuando aparecen en pantalla. */
 @Composable
-private fun PdfPages(path: String) {
+internal fun PdfPages(path: String) {
     var failed by remember(path) { mutableStateOf(false) }
     val renderer by produceState<PdfRenderer?>(null, path) {
         value = withContext(Dispatchers.IO) {

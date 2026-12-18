@@ -36,6 +36,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.local.HomeMovement
+import com.example.gestorempresa.data.local.withCollection
 import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.ui.advanced.documents.DocumentScanDialog
 import com.example.gestorempresa.ui.advanced.forms.DateField
@@ -163,7 +164,22 @@ fun MovementsScreen(vm: HomeWorkspaceViewModel, state: HomeWorkspaceState, categ
                     if (filters.activeCount > 0) TextButton(onClick = { vm.movementFilters.value = MovementFilterState() }) { Text("Restablecer") }
                 }
             }
-            if (showFilters) item { FilterPanel(filters, state, categoryOptions, ::update) }
+            if (showFilters) item {
+                Column {
+                    var minText by remember { mutableStateOf(filters.minCents?.let { (it / 100.0).toString() }.orEmpty()) }
+                    var maxText by remember { mutableStateOf(filters.maxCents?.let { (it / 100.0).toString() }.orEmpty()) }
+                    FilterPanel(filters, state, categoryOptions, ::update)
+                    ChoiceField("Cobros", filters.collection, listOf("Todos", "Cobrados", "Pendientes", "Parciales"), true) { value ->
+                        update { it.copy(collection = value) }
+                    }
+                    OutlinedTextField(minText, {
+                        minText = it; update { f -> f.copy(minCents = moneyCents(it)) }
+                    }, label = { Text("Importe mínimo (€)") }, singleLine = true)
+                    OutlinedTextField(maxText, {
+                        maxText = it; update { f -> f.copy(maxCents = moneyCents(it)) }
+                    }, label = { Text("Importe máximo (€)") }, singleLine = true)
+                }
+            }
             else if (filters.activeCount > 0) item { ActiveFilterChips(filters, state, ::update) }
             item {
                 if (filters.datesInvalid) Text("Revisa el intervalo de fechas: «Desde» no puede ser posterior a «Hasta».",
@@ -237,7 +253,7 @@ private fun EmptyMessage(text: String, action: String, onAction: () -> Unit) {
 
 @Composable
 private fun TotalsLine(rows: List<HomeMovement>) {
-    val incomes = rows.filter { it.income }.sumOf { it.amountCents }
+    val incomes = rows.sumOf { it.collectedCents }
     val expenses = rows.filter { !it.income }.sumOf { it.amountCents }
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("${rows.size} movimiento${if (rows.size == 1) "" else "s"}", style = MaterialTheme.typography.labelMedium,
@@ -251,7 +267,7 @@ private fun TotalsLine(rows: List<HomeMovement>) {
 @Composable
 internal fun MovementRow(movement: HomeMovement, projectName: String, receipts: Int, onClick: () -> Unit) {
     val category = movementCategoryOf(movement.category, movement.income)
-    val amount = formatSignedEuros(if (movement.income) movement.amountCents else -movement.amountCents)
+    val amount = formatSignedEuros(if (movement.income) movement.collectedCents else -movement.amountCents)
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick)
         .semantics(mergeDescendants = true) {
             contentDescription = "${if (movement.income) "Ingreso" else "Gasto"} ${movement.concept}, $amount, ${displayDate(movement.date)}, ${category.label}"
@@ -361,6 +377,9 @@ fun MovementDetailScreen(movementId: Long, state: HomeWorkspaceState, vm: HomeWo
     val saveError by vm.saveError.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
+    var collecting by remember { mutableStateOf(false) }
+    var collectionAmount by remember { mutableStateOf("") }
+    var collectionError by remember { mutableStateOf<String?>(null) }
     val movement = state.movements.firstOrNull { it.id == movementId }
     LaunchedEffect(movementId) { vm.saveError.value = null }
 
@@ -393,6 +412,13 @@ fun MovementDetailScreen(movementId: Long, state: HomeWorkspaceState, vm: HomeWo
             if (movement.periodType != "OPERACION" && movement.periodStart != null)
                 DetailLine("Periodo del cobro", "${movementPeriodLabel(movement.periodType)}: ${displayDate(movement.periodStart)} – ${displayDate(movement.periodEnd ?: movement.date)}")
             DetailLine("Categoría", category.display)
+            if (movement.income) {
+                DetailLine("Estado", when (movement.collectionStatus) { "COBRADO" -> "Cobrado"; "PARCIAL" -> "Parcialmente cobrado"; "PENDIENTE" -> "Pendiente"; else -> "Sin indicar" })
+                DetailLine("Cobrado", formatEuros(movement.collectedCents))
+                DetailLine("Pendiente del movimiento", formatEuros(movement.outstandingCents))
+                movement.collections.forEach { DetailLine("Cobro · ${it.date}", formatEuros(it.amountCents)) }
+                if (movement.outstandingCents > 0) TextButton(onClick = { collectionAmount = ""; collectionError = null; collecting = true }) { Text("Registrar cobro") }
+            }
             if (projectName.isBlank()) DetailLine("Servicio o proyecto", if (movement.projectId == GENERAL_MOVEMENT_PROJECT_ID) "Ninguno (movimiento general)" else "No disponible")
             else Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpenProject(movement.projectId) }.padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -403,6 +429,8 @@ fun MovementDetailScreen(movementId: Long, state: HomeWorkspaceState, vm: HomeWo
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Abrir $projectName")
             }
             if (movement.notes.isNotBlank()) DetailLine("Notas", movement.notes)
+            movement.supplierId?.let { id -> DetailLine("Proveedor", state.suppliers.firstOrNull { it.id == id }?.nombreEmpresa ?: "No disponible") }
+            movement.subcontractorId?.let { id -> DetailLine("Subcontratista", state.subcontractors.firstOrNull { it.id == id }?.nombreComercial ?: "No disponible") }
             HorizontalDivider()
             Text("Justificantes", style = MaterialTheme.typography.titleSmall)
             if (receipts.isEmpty()) Text("Sin justificantes adjuntos.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
@@ -411,6 +439,7 @@ fun MovementDetailScreen(movementId: Long, state: HomeWorkspaceState, vm: HomeWo
                     enabled = true, onOpen = { onOpenAttachment(file) }, onRemove = null)
             }
             TextButton(onClick = { scanning = true }, enabled = !saving) { Text("Escanear documento de varias páginas") }
+            TextButton(onClick = { onEdit(movement.id) }, enabled = !saving) { Text("Añadir o sustituir justificantes en edición") }
             saveError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(onClick = { onEdit(movement.id) }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Editar movimiento") }
             OutlinedButton(onClick = { confirmDelete = true }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -435,6 +464,24 @@ fun MovementDetailScreen(movementId: Long, state: HomeWorkspaceState, vm: HomeWo
         dismissButton = { TextButton(enabled = !saving, onClick = { confirmDelete = false }) { Text("Cancelar") } })
 
     if (scanning && movement != null) DocumentScanDialog("MOVIMIENTO", movement.id, storage, vm) { scanning = false }
+    if (collecting && movement != null) AlertDialog(onDismissRequest = { if (!saving) collecting = false },
+        title = { Text("Registrar cobro") }, text = {
+            Column {
+                Text("Pendiente: ${formatEuros(movement.outstandingCents)}")
+                OutlinedTextField(collectionAmount, { collectionAmount = it }, label = { Text("Importe cobrado (€)") }, singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
+                collectionError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }, confirmButton = {
+            Button(enabled = !saving, onClick = {
+                val value = moneyCents(collectionAmount)
+                if (value == null || value > movement.outstandingCents) collectionError = "Indica un importe positivo que no supere el pendiente."
+                else {
+                    val updated = movement.withCollection(value, java.time.LocalDate.now().toString())
+                    vm.save({ saveMovementWithReceipts(updated, emptyList(), base = movement) }) { collecting = false }
+                }
+            }) { Text("Guardar cobro") }
+        }, dismissButton = { TextButton(enabled = !saving, onClick = { collecting = false }) { Text("Cancelar") } })
 }
 
 @Composable

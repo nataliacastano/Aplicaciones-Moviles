@@ -4,6 +4,9 @@ import com.example.gestorempresa.ui.home.HomeWorkspaceState
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.max
+import com.example.gestorempresa.data.local.HomeMovement
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /** Categorías de gasto que ya se calculan a partir de horas y materiales usados. */
 val costCategoriesFromRecords = setOf("PERSONAL", "MATERIALES")
@@ -37,6 +40,49 @@ data class ProjectCosts(
     /** Margen estimado: ingresos − coste estimado. */
     val estimatedMargin: Double get() = income - total
     val pendingIncome: Double? get() = budget?.let { max(0.0, it - income) }
+    val collectionPercent: Double? get() = budget?.takeIf { it > 0 }?.let { income / it * 100 }
+    val excessIncome: Double? get() = budget?.let { max(0.0, income - it) }
+}
+
+data class FinanceEntry(val category: String, val reference: String, val amount: Double)
+
+/** Only explicit, matching links can remove a second representation of the same cost.
+ * Historical unlinked movements remain in totals.
+ */
+internal fun unmatchedExpenses(state: HomeWorkspaceState, expenses: List<HomeMovement>): List<HomeMovement> {
+    val consumed = mutableSetOf<Pair<String, Long>>()
+    fun cents(value: Double) = BigDecimal.valueOf(value).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
+    return expenses.sortedBy { it.id }.filterNot { move ->
+        if (move.income) return@filterNot false
+        val link = when (move.category) {
+            "PERSONAL" -> move.workHoursId?.let { id ->
+                state.hours.firstOrNull { it.id == id && id > 0 && it.unidadTrabajoId == move.projectId &&
+                    cents(it.horasTrabajadas * it.costeHoraAplicado) == move.amountCents }?.let { "PERSONAL" to id }
+            }
+            "MATERIALES" -> move.materialUseId?.let { id ->
+                state.materialUses.firstOrNull { it.id == id && id > 0 && it.unidadTrabajoId == move.projectId &&
+                    cents(it.cantidad * it.precioUnitarioAplicado) == move.amountCents }?.let { "MATERIALES" to id }
+            }
+            else -> null
+        }
+        link != null && consumed.add(link)
+    }
+}
+
+/** Possible historical matches are advisory and never change totals. */
+internal fun possibleCostMatches(state: HomeWorkspaceState): List<HomeMovement> {
+    fun cents(value: Double) = BigDecimal.valueOf(value).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
+    return state.movements.filter { m ->
+        !m.income && when (m.category) {
+            "PERSONAL" -> m.workHoursId == null && state.hours.any {
+                it.unidadTrabajoId == m.projectId && it.fecha.take(7) == (m.periodEnd ?: m.date).take(7) &&
+                    cents(it.horasTrabajadas * it.costeHoraAplicado) == m.amountCents }
+            "MATERIALES" -> m.materialUseId == null && state.materialUses.any {
+                it.unidadTrabajoId == m.projectId && it.fecha == m.date &&
+                    cents(it.cantidad * it.precioUnitarioAplicado) == m.amountCents }
+            else -> false
+        }
+    }
 }
 
 /** Valores de un mes para los gráficos de evolución. */
@@ -59,23 +105,16 @@ fun HomeWorkspaceState.projectCosts(projectId: Long): ProjectCosts {
     val materialsOf = materialUses.filter { it.unidadTrabajoId == projectId }
     val moves = movements.filter { it.projectId == projectId }
     val expenses = moves.filter { !it.income }
-    fun monthOf(date: String): YearMonth? = try { YearMonth.parse(date.take(7)) } catch (_: Exception) { null }
-    val monthsWithHours = hoursOf.mapNotNull { monthOf(it.fecha) }.toSet()
-    val monthsWithMaterials = materialsOf.mapNotNull { monthOf(it.fecha) }.toSet()
     val personnelCost = hoursOf.sumOf { it.horasTrabajadas * it.costeHoraAplicado }
     val materialsCost = materialsOf.sumOf { it.cantidad * it.precioUnitarioAplicado }
-    val otherCost = expenses.filterNot { move ->
-        val month = monthOf(move.periodEnd ?: move.date)
-        move.category == "PERSONAL" && month in monthsWithHours ||
-            move.category == "MATERIALES" && month in monthsWithMaterials
-    }.sumOf { it.amountCents } / 100.0
+    val otherCost = unmatchedExpenses(this, expenses).sumOf { it.amountCents } / 100.0
     return ProjectCosts(
         projectId = projectId,
         title = projects.firstOrNull { it.id == projectId }?.titulo ?: "Servicio",
         personnel = personnelCost,
         materials = materialsCost,
         otherExpenses = otherCost,
-        income = moves.filter { it.income }.sumOf { it.amountCents } / 100.0,
+        income = moves.sumOf { it.collectedCents } / 100.0,
         hours = hoursOf.sumOf { it.horasTrabajadas },
         registeredExpenses = personnelCost + materialsCost + otherCost,
         budget = projectBudgets.firstOrNull { it.projectId == projectId }?.amountCents?.div(100.0)
@@ -95,21 +134,20 @@ fun HomeWorkspaceState.monthlyValues(months: Int, today: LocalDate = LocalDate.n
         val h = hours.filter { monthOf(it.fecha) == month }
         val materialEntries = materialUses.filter { monthOf(it.fecha) == month }
         val m = movements.filter { monthOf(it.periodEnd ?: it.date) == month }
-        val hoursByProject = h.groupBy { it.unidadTrabajoId }
-        val materialsByProject = materialEntries.groupBy { it.unidadTrabajoId }
         val personnelCost = h.sumOf { it.horasTrabajadas * it.costeHoraAplicado }
         val materialCost = materialEntries.sumOf { it.cantidad * it.precioUnitarioAplicado }
-        val otherCashExpenses = m.filter { !it.income }.filterNot { move ->
-            move.category == "PERSONAL" && hoursByProject[move.projectId].orEmpty().isNotEmpty() ||
-                move.category == "MATERIALES" && materialsByProject[move.projectId].orEmpty().isNotEmpty()
-        }.sumOf { it.amountCents } / 100.0
+        val otherCashExpenses = unmatchedExpenses(this, m.filter { !it.income }).sumOf { it.amountCents } / 100.0
         MonthValues(
             month = month,
             hours = h.sumOf { it.horasTrabajadas },
             personnel = personnelCost,
             materials = materialCost,
             expenses = personnelCost + materialCost + otherCashExpenses,
-            income = m.filter { it.income }.sumOf { it.amountCents } / 100.0
+            income = movements.filter { it.income }.sumOf { move ->
+                if (move.collections.isEmpty()) {
+                    if (monthOf(move.periodEnd ?: move.date) == month) move.collectedCents else 0L
+                } else move.collections.filter { monthOf(it.date) == month }.sumOf { it.amountCents }
+            } / 100.0
         )
     }
 }
@@ -123,7 +161,7 @@ fun HomeWorkspaceState.workersByTrade(): List<Pair<String, Int>> =
 
 /** Ingresos de cada servicio o proyecto, solo los que tienen ingresos. */
 fun HomeWorkspaceState.incomeByProject(): List<Pair<String, Double>> =
-    projects.map { p -> p.titulo to movements.filter { it.projectId == p.id && it.income }.sumOf { it.amountCents } / 100.0 }
+    projects.map { p -> p.titulo to movements.filter { it.projectId == p.id }.sumOf { it.collectedCents } / 100.0 }
         .filter { it.second > 0 }.sortedByDescending { it.second }
 
 /** Horas trabajadas por cada trabajador en total, de más a menos. */

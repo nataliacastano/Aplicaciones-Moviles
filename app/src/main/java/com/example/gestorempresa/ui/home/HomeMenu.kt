@@ -36,8 +36,8 @@ fun homeMenuOptions(avisos: Int = 0, avisosUrgentes: Boolean = false): List<Opci
     OpcionMenu(CatalogKind.SUPPLIERS.name, CatalogKind.SUPPLIERS.title, Icons.Outlined.ShoppingCart),
     OpcionMenu(CatalogKind.MATERIALS.name, CatalogKind.MATERIALS.title, Icons.AutoMirrored.Outlined.List),
     // Economía y actividad diaria
+    OpcionMenu("web-registration", "Registro rápido web", Icons.Outlined.Email),
     OpcionMenu("movements", "Movimientos", ReceiptIcon, separadorAntes = true),
-    OpcionMenu("daily", "Parte diario", Icons.Outlined.Create),
     // Seguimiento y comunicación
     OpcionMenu("obligations", "Avisos", Icons.Outlined.Notifications, contador = avisos, urgente = avisosUrgentes, separadorAntes = true),
     OpcionMenu("tasks", "Tareas", Icons.Outlined.CheckCircle),

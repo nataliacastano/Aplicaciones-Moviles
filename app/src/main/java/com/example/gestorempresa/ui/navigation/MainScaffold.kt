@@ -80,6 +80,8 @@ import kotlinx.coroutines.launch
 enum class SeccionPrincipal(val titulo: String, val iconoSeleccionado: ImageVector, val icono: ImageVector) {
     INICIO("Inicio", Icons.Filled.Home, Icons.Outlined.Home),
     PERFIL("Perfil", Icons.Filled.Person, Icons.Outlined.Person),
+    AGENDA("Agenda", Icons.Filled.DateRange, Icons.Outlined.Settings),
+    REGISTRAR("Registrar", Icons.Filled.Add, Icons.Outlined.Person),
     AJUSTES("Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
@@ -96,6 +98,8 @@ fun MainScaffold(
 ) {
     var seccion by rememberSaveable { mutableStateOf(SeccionPrincipal.INICIO) }
     var homeResetSignal by rememberSaveable { mutableIntStateOf(0) }
+    var routeRequest by rememberSaveable { mutableStateOf("") }
+    var requestCount by rememberSaveable { mutableIntStateOf(0) }
     val context = LocalContext.current
     var tutorialVisible by rememberSaveable(sesion.usuario.id) { mutableStateOf(false) }
     LaunchedEffect(sesion.usuario.id) {
@@ -169,7 +173,7 @@ fun MainScaffold(
                 Surface(
                     modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
                     shape = RoundedCornerShape(30.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .95f),
                     tonalElevation = 3.dp,
                     shadowElevation = 9.dp,
                     border = androidx.compose.foundation.BorderStroke(
@@ -181,7 +185,7 @@ fun MainScaffold(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SeccionPrincipal.entries.forEach { opcion ->
+                        listOf(SeccionPrincipal.INICIO, SeccionPrincipal.AGENDA, SeccionPrincipal.REGISTRAR, SeccionPrincipal.AJUSTES).forEach { opcion ->
                             val seleccionada = seccion == opcion
                             Surface(
                                 modifier = Modifier.weight(1f).fillMaxHeight()
@@ -192,6 +196,9 @@ fun MainScaffold(
                                         if (opcion == SeccionPrincipal.INICIO) {
                                             homeResetSignal++
                                             seccion = SeccionPrincipal.INICIO
+                                        } else if (opcion == SeccionPrincipal.AGENDA || opcion == SeccionPrincipal.REGISTRAR) {
+                                            routeRequest = if (opcion == SeccionPrincipal.AGENDA) "calendar" else "register-hub"
+                                            requestCount++; seccion = SeccionPrincipal.INICIO
                                         } else { settingsSection = null; seccion = opcion }
                                     },
                                 shape = RoundedCornerShape(24.dp),
@@ -202,18 +209,13 @@ fun MainScaffold(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
-                                    if (opcion == SeccionPrincipal.PERFIL) {
-                                        ProfileAvatar(perfil?.fotoRuta,
-                                            perfil?.iniciales ?: "${sesion.usuario.nombre.take(1)}${sesion.usuario.apellidos.take(1)}", tamano = 24.dp)
-                                    } else {
-                                        Icon(
+                                    Icon(
                                             if (seleccionada) opcion.iconoSeleccionado else opcion.icono,
                                             contentDescription = null,
                                             modifier = Modifier.size(22.dp),
                                             tint = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    )
                                     Spacer(Modifier.height(3.dp))
                                     Text(
                                         opcion.titulo,
@@ -234,7 +236,7 @@ fun MainScaffold(
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             estadoSecciones.SaveableStateProvider(seccion.name) {
                 when (seccion) {
-                    SeccionPrincipal.INICIO -> HomeListsContent(session = sesion, warnDays = preferencias.diasAntelacion, notifyExpiries = preferencias.avisosVencimientos, notifyTasks = preferencias.avisosTareas, resetHomeSignal = homeResetSignal,
+                    SeccionPrincipal.INICIO -> HomeListsContent(session = sesion, warnDays = preferencias.diasAntelacion, notifyExpiries = preferencias.avisosVencimientos, notifyTasks = preferencias.avisosTareas, resetHomeSignal = homeResetSignal, routeRequest = routeRequest, requestCount = requestCount,
                         syncStatus = syncStatus, syncUid = syncUid, syncConflicts = syncConflicts,
                         onRestoreConflict = { conflictId ->
                             cloudSync?.let { sync ->
@@ -268,6 +270,7 @@ fun MainScaffold(
                             val mensaje = if (DueDateNotifications.canNotify(context)) "Revisando vencimientos…" else "Activa las notificaciones de la app para recibir avisos"
                             Toast.makeText(context, mensaje, Toast.LENGTH_SHORT).show()
                         })
+                    SeccionPrincipal.AGENDA, SeccionPrincipal.REGISTRAR -> Unit
                     SeccionPrincipal.PERFIL -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                         ProfileScreen(profileViewModel, Modifier.widthIn(max = 760.dp).fillMaxSize())
                     }
@@ -276,6 +279,8 @@ fun MainScaffold(
                         onAbrirPerfil = { abrirEdicion = true; seccion = SeccionPrincipal.PERFIL },
                         onCerrarSesion = cerrarSesion,
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                        onQuickRegistration = { routeRequest = "quick-registration"; requestCount++; seccion = SeccionPrincipal.INICIO },
+                        onTutorial = { tutorialVisible = true },
                         seccionInicial = settingsSection
                     ) }
                 }
@@ -295,7 +300,7 @@ private fun TutorialInicialDialog(onFinish: () -> Unit) {
     val pasos = listOf(
         "Inicio" to "Consulta primero los avisos pendientes y próximos vencimientos. Debajo tienes la agenda, el resumen del mes y accesos rápidos.",
         "Empleados y servicios" to "Da de alta empleados y servicios o proyectos desde sus listados. Abre una ficha para editar datos, documentos, fotos y asignaciones.",
-        "Planificación" to "Los horarios y turnos planificados no son horas trabajadas. Registra las horas reales en Parte diario y consulta la agenda laboral.",
+        "Planificación" to "Los horarios planificados se consultan en el calendario laboral. Desde allí puedes registrar las horas realmente trabajadas.",
         "Economía" to "Registra cobros y gastos en cada servicio. El presupuesto acordado no es dinero cobrado; materiales y partes alimentan los costes de gestión.",
         "Comunicaciones y ajustes" to "Mensajería prepara textos para empleados o proveedores. Desde Ajustes puedes configurar avisos, tema y consultar la guía de uso."
     )
@@ -303,7 +308,9 @@ private fun TutorialInicialDialog(onFinish: () -> Unit) {
     AlertDialog(onDismissRequest = onFinish,
         title = { Text("Bienvenida · $titulo") },
         text = { Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            LinearProgressIndicator(progress = { (paso + 1).toFloat() / pasos.size }, modifier = Modifier.fillMaxWidth())
             Text("Paso ${paso + 1} de ${pasos.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Icon(listOf(Icons.Filled.Home, Icons.Filled.Person, Icons.Filled.DateRange, Icons.Filled.AccountBalance, Icons.Filled.Settings)[paso], contentDescription = null, modifier = Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
             Text(texto)
         } },
         confirmButton = { Button(onClick = { if (paso == pasos.lastIndex) onFinish() else paso++ }) {

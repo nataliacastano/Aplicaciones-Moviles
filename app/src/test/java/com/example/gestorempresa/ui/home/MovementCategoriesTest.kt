@@ -13,8 +13,8 @@ class MovementCategoriesTest {
     @Test fun expenseAndIncomeOffersAreSeparated() {
         val expenses = availableMovementCategories(income = false).map { it.id }
         val incomes = availableMovementCategories(income = true).map { it.id }
-        assertEquals(11, expenses.size)
-        assertEquals(listOf("VENTAS", "SERVICIOS", "DEVOLUCIONES", "INGRESO"), incomes)
+        assertEquals(7, expenses.size)
+        assertEquals(listOf("VENTAS", "COBROS_CLIENTES", "INGRESO"), incomes)
         assertTrue(expenses.intersect(incomes.toSet()).isEmpty())
     }
 

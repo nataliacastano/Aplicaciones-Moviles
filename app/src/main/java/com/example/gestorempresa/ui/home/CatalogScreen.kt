@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.gestorempresa.ui.advanced.media.LocalImage
 import com.example.gestorempresa.ui.advanced.media.PersonPlaceholder
+import com.example.gestorempresa.ui.advanced.stats.projectCosts
 
 @Composable
 fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspaceViewModel,
@@ -112,6 +113,7 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
             visible.isEmpty() -> item { EmptyCatalog("No hay coincidencias. Prueba a limpiar la búsqueda y los filtros.") }
             else -> items(visible, key = { it.id }) { row ->
                 if (kind == CatalogKind.PROJECTS) ProjectCatalogRow(row, saving,
+                    result = state.projectCosts(row.id).result,
                     onOpen = { onSelect(CatalogSelection(kind, row.id)) },
                     onEdit = { onEditProject(row.id) }, onDelete = { onDeleteProject(row.id) },
                     onStatus = { status -> vm.save({ setProjectStatus(row.id, status) }, {}) })
@@ -143,7 +145,7 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
 }
 
 @Composable
-private fun ProjectCatalogRow(row: CatalogRow, saving: Boolean, onOpen: () -> Unit,
+private fun ProjectCatalogRow(row: CatalogRow, saving: Boolean, result: Double, onOpen: () -> Unit,
     onEdit: () -> Unit, onDelete: () -> Unit, onStatus: (String) -> Unit) {
     var menuOpen by rememberSaveable(row.id) { mutableStateOf(false) }
     Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface,
@@ -158,6 +160,8 @@ private fun ProjectCatalogRow(row: CatalogRow, saving: Boolean, onOpen: () -> Un
                     Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                     Text(if (row.type == "SERVICIO" && row.startDate.isNotBlank()) "${row.status} · ${row.startDate}" else row.status,
                         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Text("Resultado ${if (result < 0) "−" else "+"}${"%.2f".format(kotlin.math.abs(result))} €",
+                        style = MaterialTheme.typography.labelSmall)
                 }
             }
             Box {

@@ -142,6 +142,7 @@ fun QuickRegistrationScreen(onBack: () -> Unit, homeDatabase: HomeDatabase, comp
                 QuickRegistrationPhase.INVITATION_READY -> {
                     StatusLine("Invitación disponible", "Caduca en ${invitationRemaining(state.invitationExpiresAtMillis, clock)}")
                     state.invitationId?.let { invitationId ->
+                        TextButton(onClick = { openQuickRegistrationWeb(context, invitationId) }) { Text("Abrir invitación en navegador") }
                         RegistrationInvitationActions(
                             adminEmail = viewModel.authenticatedAdminEmail,
                             onShare = {

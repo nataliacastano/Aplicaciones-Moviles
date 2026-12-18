@@ -48,21 +48,43 @@ fun CalendarScreen(state: HomeWorkspaceState, warnDays: Int, onOpen: (CatalogSel
     var reviewingNotice by remember { mutableStateOf(false) }
     if (reviewingNotice) NotifyNowDialog(state, today, warnDays, includeExpiries, includeTasks, templates,
         onConfirm = { reviewingNotice = false; onNotifyNow() }, onDismiss = { reviewingNotice = false })
-    val all = remember(state) { state.dueItems() }
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(today).toString()) }
     val month = YearMonth.parse(monthText)
+    val all = remember(state, month) { state.dueItems() + state.scheduleItems(month) }
     var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf("MES") }
+    var kindFilter by rememberSaveable { mutableStateOf("TODOS") }
+    var workerFilter by rememberSaveable { mutableStateOf(false) }
+    var selectedWorker by rememberSaveable { mutableStateOf("") }
+    var workerMenu by remember { mutableStateOf(false) }
+    val workers = remember(state) {
+        state.employees.map { "EMPLEADO:${it.id}" to "${it.nombre} ${it.apellidos}" } +
+            state.subcontractors.map { "SUBCONTRATADO:${it.id}" to it.nombreComercial }
+    }
     // Mismo cálculo que la campana de Inicio y las notificaciones (dueOverview).
     val overview = remember(state, warnDays, today) { state.dueOverview(today, warnDays) }
     val planning = all.filter { !it.kind.isExpiry && it.status(today, warnDays) != DueStatus.HECHO }
-    val shown = when (filter) {
+    val unfiltered = when (filter) {
         "VENCIDOS" -> overview.expired
         "PROXIMOS" -> overview.upcoming
         "VIGENTES" -> overview.valid
         "PLANIFICACION" -> planning
         else -> selectedDay?.let { day -> all.filter { it.date.toString() == day } } ?: all.filter { YearMonth.from(it.date) == month }
     }
+    fun matches(item: DueItem): Boolean {
+        val kindMatches = when (kindFilter) {
+            "HORARIOS" -> item.kind == DueKind.HORARIO
+            "EXCEPCIONES" -> item.kind == DueKind.EXCEPCION
+            "PLANIFICACION" -> item.kind in listOf(DueKind.INICIO, DueKind.FIN, DueKind.TAREA)
+            "VENCIMIENTOS" -> item.kind.isExpiry
+            else -> true
+        }
+        val workerMatches = !workerFilter || selectedWorker.isEmpty() ||
+            (item.workerId != null && item.target != null &&
+                selectedWorker == (if (item.target.kind == com.example.gestorempresa.ui.home.CatalogKind.EMPLOYEES) "EMPLEADO" else "SUBCONTRATADO") + ":${item.workerId}")
+        return kindMatches && workerMatches
+    }
+    val shown = unfiltered.filter(::matches).distinctBy { it.sourceId.ifEmpty { it.toString() } }
 
     LazyColumn(modifier.fillMaxSize().testTag("calendar-screen"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -90,9 +112,30 @@ fun CalendarScreen(state: HomeWorkspaceState, warnDays: Int, onOpen: (CatalogSel
                             style = MaterialTheme.typography.titleMedium)
                         TextButton(onClick = { monthText = month.plusMonths(1).toString(); selectedDay = null; filter = "MES" }) { Text("›") }
                     }
-                    MonthGrid(month, today, all, warnDays, selectedDay) { day ->
+                    MonthGrid(month, today, all.filter(::matches), warnDays, selectedDay) { day ->
                         filter = "MES"
                         selectedDay = if (selectedDay == day.toString()) null else day.toString()
+                    }
+                }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("TODOS" to "Todos los tipos", "HORARIOS" to "Horarios", "EXCEPCIONES" to "Excepciones",
+                        "PLANIFICACION" to "Planificación", "VENCIMIENTOS" to "Vencimientos")) { (code, label) ->
+                        FilterChip(selected = kindFilter == code, onClick = { kindFilter = code }, label = { Text(label) })
+                    }
+                }
+                Box {
+                    TextButton(onClick = { workerMenu = true }) {
+                        Text(workers.firstOrNull { it.first == selectedWorker }?.second ?: "Todos los trabajadores")
+                    }
+                    DropdownMenu(expanded = workerMenu, onDismissRequest = { workerMenu = false }) {
+                        DropdownMenuItem(text = { Text("Todos los trabajadores") }, onClick = { selectedWorker = ""; workerFilter = false; workerMenu = false })
+                        workers.forEach { (key, name) ->
+                            DropdownMenuItem(text = { Text(name) }, onClick = { selectedWorker = key; workerFilter = true; workerMenu = false })
+                        }
                     }
                 }
             }

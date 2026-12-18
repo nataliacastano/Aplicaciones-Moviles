@@ -14,6 +14,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,6 +47,9 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     val supplier = state.suppliers.firstOrNull { selection.kind == CatalogKind.SUPPLIERS && it.id == selection.id }
     val material = state.materials.firstOrNull { selection.kind == CatalogKind.MATERIALS && it.id == selection.id }
     val projectEditBase = remember(selection) { project }
+    val budgetBase = remember(selection) { state.projectBudgets.firstOrNull { it.projectId == selection.id && selection.kind == CatalogKind.PROJECTS } }
+    var budgetAmount by rememberSaveable(selection.kind, selection.id) { mutableStateOf(budgetBase?.amountCents?.let { java.math.BigDecimal.valueOf(it, 2).toPlainString() }.orEmpty()) }
+    var confirmBudgetRemoval by rememberSaveable(selection.kind, selection.id) { mutableStateOf(false) }
     val subcontractorEditBase = remember(selection) { subcontractor }
     val supplierEditBase = remember(selection) { supplier }
     val materialEditBase = remember(selection) { material }
@@ -94,8 +98,10 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
     }
     fun saveProjectEdit(updated: UnidadTrabajoEntity) {
         val base = projectEditBase ?: return
-        pendingConflictRetry = { vm.save({ updateProjectFromEdit(base, updated, overwrite = true) }, onBack) }
-        vm.save({ updateProjectFromEdit(base, updated) }, onBack)
+        val newBudget = if (budgetBase != null && budgetAmount == java.math.BigDecimal.valueOf(budgetBase.amountCents, 2).toPlainString()) budgetBase
+            else moneyCents(budgetAmount)?.let { com.example.gestorempresa.data.local.HomeProjectBudget(base.id, it, budgetBase?.notes.orEmpty()) }
+        pendingConflictRetry = { vm.save({ updateProjectWithBudget(base, updated, budgetBase, newBudget, overwrite = true) }, onBack) }
+        vm.save({ updateProjectWithBudget(base, updated, budgetBase, newBudget) }, onBack)
     }
     fun saveSubcontractorEdit(updated: SubcontratadoEntity) {
         val base = subcontractorEditBase ?: return
@@ -124,6 +130,7 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
                 }
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
                 WorkClientField(client, { client = it }, !saving, state.projects.map { it.clienteNombre })
+                BudgetEntryField(budgetAmount, { budgetAmount = it }, !saving, true)
                 AddressAutocompleteField(location, { typed ->
                     location = typed
                     locationLatitude = null
@@ -200,12 +207,15 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
             val savedPhone = if (phone.isBlank()) "" else InternationalPhones.toE164(phone, phoneRegion)
             when (kind) {
                 CatalogKind.PROJECTS -> {
-                    if (title.isBlank() || location.isBlank() || !validDate(startDate) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < startDate))) error = "Revisa el nombre, la ubicación y las fechas."
+                    if (budgetAmount.isNotBlank() && moneyCents(budgetAmount) == null &&
+                        !(budgetBase?.amountCents == 0L && budgetAmount == "0.00")) error = "Revisa el presupuesto acordado."
+                    else if (title.isBlank() || location.isBlank() || !validDate(startDate) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < startDate))) error = "Revisa el nombre, la ubicación y las fechas."
+                    else if (budgetBase != null && budgetAmount.isBlank() && !confirmBudgetRemoval) confirmBudgetRemoval = true
                     else {
                         val updated = project!!.copy(titulo = title.trim(), tipo = type, clienteNombre = client.trim(),
                             direccionUbicacion = location.trim(), fechaInicio = startDate, fechaFin = endDate.ifBlank { null },
                             latitud = locationLatitude, longitud = locationLongitude)
-                        if (updated == project) onBack() else saveProjectEdit(updated)
+                        if (updated == project && moneyCents(budgetAmount) == budgetBase?.amountCents) onBack() else saveProjectEdit(updated)
                     }
                 }
                 CatalogKind.SUBCONTRACTORS -> {
@@ -247,4 +257,11 @@ fun EditCatalogItemScreen(selection: CatalogSelection, state: HomeWorkspaceState
         }) { Text(if (saving) "Guardando…" else "Guardar cambios") }
     }
     }
+    if (confirmBudgetRemoval) AlertDialog(onDismissRequest = { confirmBudgetRemoval = false },
+        title = { Text("¿Quitar el presupuesto?") },
+        text = { Text("Se conservarán todos los ingresos y gastos asociados.") },
+        confirmButton = { TextButton(onClick = { confirmBudgetRemoval = false; project?.let { saveProjectEdit(it.copy(
+            titulo = title.trim(), tipo = type, clienteNombre = client.trim(), direccionUbicacion = location.trim(),
+            fechaInicio = startDate, fechaFin = endDate.ifBlank { null }, latitud = locationLatitude, longitud = locationLongitude)) } }) { Text("Quitar presupuesto y guardar") } },
+        dismissButton = { TextButton(onClick = { confirmBudgetRemoval = false }) { Text("Cancelar") } })
 }

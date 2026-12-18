@@ -47,7 +47,11 @@ fun DetailScreen(content: DetailContent, onBack: () -> Unit, modifier: Modifier 
         val wide = maxWidth >= 840.dp
         LazyColumn(modifier = Modifier.widthIn(max = 1040.dp).fillMaxWidth().align(Alignment.TopCenter),
             state = listState, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { TextButton(onClick = onBack) { Text("Volver al listado") } }
+            item { Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("Volver") }
+                Spacer(Modifier.weight(1f))
+                actions()
+            } }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(content.title, style = MaterialTheme.typography.headlineMedium)
@@ -64,7 +68,7 @@ fun DetailScreen(content: DetailContent, onBack: () -> Unit, modifier: Modifier 
             }
             if (content.sections.isEmpty()) item(key = "primary-actions") { primaryActions() }
             item(key = "advanced-footer") { footer() }
-            item { actions() }
+
         }
     }
 }

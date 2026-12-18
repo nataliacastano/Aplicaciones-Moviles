@@ -51,7 +51,7 @@ fun availableMessageServices(state: HomeWorkspaceState, projectId: Long?): List<
 }
 
 @Composable
-fun MaterialMessageEditor(lines: List<MaterialMessageLine>, onChange: (List<MaterialMessageLine>) -> Unit, state: HomeWorkspaceState) {
+fun MaterialMessageEditor(lines: List<MaterialMessageLine>, onChange: (List<MaterialMessageLine>) -> Unit, state: HomeWorkspaceState, supplierId: Long? = null) {
     var choosing by remember { mutableStateOf(false) }
     var manual by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -85,7 +85,7 @@ fun MaterialMessageEditor(lines: List<MaterialMessageLine>, onChange: (List<Mate
         AlertDialog(onDismissRequest = { choosing = false }, title = { Text("Materiales del catálogo") }, text = {
             Column {
                 OutlinedTextField(query, { query = it }, label = { Text("Buscar material") }, singleLine = true)
-                val matches = state.materials.filter { materialMatches(it.nombreMaterial, query) }
+                val matches = state.materials.filter { materialMatches(it.nombreMaterial, query) }.sortedBy { if (it.proveedorId == supplierId) 0 else 1 }
                 if (matches.isEmpty()) Text("No hay materiales que coincidan.")
                 LazyColumn(Modifier.heightIn(max = 280.dp)) {
                     items(matches, key = { it.id }) { material ->
@@ -93,7 +93,7 @@ fun MaterialMessageEditor(lines: List<MaterialMessageLine>, onChange: (List<Mate
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Checkbox(selected, { onChange(toggleMaterial(lines, material.id, material.nombreMaterial, material.unidadMedida)) })
                             TextButton(onClick = { onChange(toggleMaterial(lines, material.id, material.nombreMaterial, material.unidadMedida)) }) {
-                                Text(listOf(material.nombreMaterial, material.unidadMedida).filter { it.isNotBlank() }.joinToString(" · "))
+                                Text(listOf(material.nombreMaterial, material.unidadMedida, if (material.proveedorId == supplierId) "Vinculado" else "").filter { it.isNotBlank() }.joinToString(" · "))
                             }
                         }
                     }

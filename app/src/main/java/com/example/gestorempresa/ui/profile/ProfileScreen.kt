@@ -70,15 +70,22 @@ fun ProfileScreen(viewModel: ProfileViewModel, modifier: Modifier = Modifier) {
             }
         }
         BackHandler(enabled = state.editando) { if (!state.guardando) viewModel.cancelarEdicion() }
+        var editingPhoto by rememberSaveable(owner) { mutableStateOf(false) }
         ProfileContent(state = state.copy(guardando = state.guardando || preparing),
             onElegirFoto = { if (!preparing && !state.guardando) sources = true },
             onQuitarFoto = viewModel::eliminarFoto, onEditar = viewModel::empezarEdicion,
             onCambio = viewModel::editar, onGuardar = viewModel::guardar, onCancelar = viewModel::cancelarEdicion,
-            onMensajeMostrado = viewModel::mensajeMostrado, modifier = modifier)
+            onMensajeMostrado = viewModel::mensajeMostrado, modifier = modifier, onEditarFoto = { editingPhoto = true })
         if (sources) PhotoSourceDialog(
             onCamera = { sources = false; picker.takePhoto() },
             onGallery = { sources = false; picker.pickFromGallery() },
             onDismiss = { sources = false })
+        if (editingPhoto) state.perfil?.fotoRuta?.let { saved ->
+            val source = java.io.File(saved + ".source").takeIf { it.isFile }?.path ?: saved
+            PhotoAdjustmentScreen(source, savedPath = saved, title = "Editar fotografía guardada", onCancel = { editingPhoto = false }, onConfirm = { cropped ->
+                viewModel.cambiarFoto(Uri.fromFile(cropped).toString(), owner) { store.discard(cropped.path); editingPhoto = false }
+            })
+        }
         pendingPath?.let { path ->
             PhotoAdjustmentScreen(path,
                 onConfirm = { cropped ->
@@ -102,7 +109,8 @@ fun ProfileContent(
     onGuardar: () -> Unit,
     onCancelar: () -> Unit,
     onMensajeMostrado: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEditarFoto: () -> Unit = {}
 ) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.mensaje) {
@@ -130,7 +138,7 @@ fun ProfileContent(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text("Mi perfil", style = MaterialTheme.typography.headlineMedium)
-                CabeceraPerfil(perfil, state.guardando, onElegirFoto, onQuitarFoto)
+                CabeceraPerfil(perfil, state.guardando, onElegirFoto, onQuitarFoto, onEditarFoto)
 
                 if (state.editando) {
                     ProfileEditForm(
@@ -148,7 +156,7 @@ fun ProfileContent(
 
 /** Foto, nombre y cargo del administrador, con los botones para cambiar la foto. */
 @Composable
-private fun CabeceraPerfil(perfil: PerfilAdministrador, guardando: Boolean, onElegirFoto: () -> Unit, onQuitarFoto: () -> Unit) {
+private fun CabeceraPerfil(perfil: PerfilAdministrador, guardando: Boolean, onElegirFoto: () -> Unit, onQuitarFoto: () -> Unit, onEditarFoto: () -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         ProfileAvatar(perfil.fotoRuta, perfil.iniciales, onClick = if (guardando) null else onElegirFoto)
         Text(perfil.nombreCompleto, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
@@ -158,7 +166,10 @@ private fun CabeceraPerfil(perfil: PerfilAdministrador, guardando: Boolean, onEl
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 
-            if (perfil.fotoRuta != null) TextButton(onClick = onQuitarFoto, enabled = !guardando) { Text("Quitar foto") }
+            if (perfil.fotoRuta != null) {
+                TextButton(onClick = onEditarFoto, enabled = !guardando) { Text("Editar encuadre") }
+                TextButton(onClick = onQuitarFoto, enabled = !guardando) { Text("Quitar foto") }
+            }
         }
     }
 }

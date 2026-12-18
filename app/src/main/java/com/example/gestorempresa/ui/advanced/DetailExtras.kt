@@ -65,7 +65,7 @@ fun HomeWorkspaceState.filesOwnedBy(selection: CatalogSelection): List<String> {
 /** Parte superior de la ficha: foto (cámara/galería) y botones de comunicación (WhatsApp/Email/llamar). */
 @Composable
 fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel, storage: AttachmentStorage,
-    templates: MessageTemplateStore) {
+    templates: MessageTemplateStore, onOpenAttachment: (HomeAttachment) -> Unit = {}) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (selection.kind) {
             CatalogKind.EMPLOYEES -> state.employees.firstOrNull { it.id == selection.id }?.let { e ->
@@ -83,7 +83,7 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
                 state.projects.firstOrNull { it.id == selection.id }?.let { project ->
                     val photos = state.attachments.filter { it.ownerKind == "PROYECTO" && it.ownerId == selection.id && it.type == "FOTO" }
                     val photo = photos.firstOrNull { it.category == "PORTADA" } ?: photos.firstOrNull()
-                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name)
+                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name, onOpen = { photo?.let(onOpenAttachment) })
                 }
             }
             else -> Unit
@@ -92,12 +92,12 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
 }
 
 @Composable
-private fun ProjectCover(title: String, kind: String, photoPath: String?, photoName: String?) {
+private fun ProjectCover(title: String, kind: String, photoPath: String?, photoName: String?, onOpen: () -> Unit) {
     if (photoPath != null) {
         LocalImage(photoPath, photoName ?: title,
             Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(14.dp)),
             contentScale = ContentScale.Crop, maxSide = 1100,
-            placeholder = { ProjectCoverPlaceholder(kind) })
+            placeholder = { ProjectCoverPlaceholder(kind) }, onClick = onOpen)
     } else ProjectCoverPlaceholder(kind)
 }
 
@@ -119,7 +119,7 @@ fun ProjectPrimaryAccesses(projectId: Long, onWorkers: (Long) -> Unit, onExpense
         Text("Accesos principales", style = MaterialTheme.typography.titleSmall)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProjectAccessTile("Trabajadores", Icons.Outlined.Groups, Modifier.weight(1f)) { onWorkers(projectId) }
-            ProjectAccessTile("Gastos", Icons.Outlined.Payments, Modifier.weight(1f)) { onExpenses(projectId) }
+            ProjectAccessTile("Resumen económico", Icons.Outlined.Payments, Modifier.weight(1f)) { onExpenses(projectId) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ProjectAccessTile("Materiales", Icons.Outlined.Inventory2, Modifier.weight(1f)) { onMaterials(projectId) }
@@ -136,7 +136,7 @@ private fun ProjectAccessTile(title: String, icon: androidx.compose.ui.graphics.
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(title, style = MaterialTheme.typography.labelLarge, maxLines = 2)
         }
     }
 }
@@ -200,13 +200,12 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (expanded) "Otras funciones · Ocultar" else "Otras funciones · Mapa, fotos y resumen económico")
+                        OutlinedButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (expanded) "▴ Otras funciones · Ocultar" else "▾ Otras funciones · Mapa y fotos")
                         }
                         ProjectCommunication(project.id, state, templates)
                         if (expanded) {
                             ProjectMapCard(project, onOpenMap) { onPickLocation(project.id) }
-                            ProjectFinanceCard(project.id, state, workspace, onAddProjectMovement)
                             if (project.tipo != "PROYECTO" || materialToStartUse != null) {
                                 MaterialUsageCard(project.id, state, workspace, onRegisterMaterial,
                                     materialToStartUse, onMaterialUseFlowFinished)
@@ -256,13 +255,14 @@ private fun ProjectWorkersCard(projectId: Long, state: HomeWorkspaceState, onMan
 }
 
 @Composable
-private fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel,
+fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel,
     onAddMovement: (Long, Boolean) -> Unit) {
     val project = state.projects.firstOrNull { it.id == projectId } ?: return
     val costs = state.projectCosts(projectId)
     val budget = state.projectBudgets.firstOrNull { it.projectId == projectId }
     val saving by workspace.saving.collectAsState()
     var editing by rememberSaveable(projectId) { mutableStateOf(false) }
+    var removing by rememberSaveable(projectId) { mutableStateOf(false) }
     var amount by rememberSaveable(projectId, budget?.amountCents) { mutableStateOf(budget?.amountCents?.let { "%.2f".format(it / 100.0) }.orEmpty()) }
     var notes by rememberSaveable(projectId, budget?.notes) { mutableStateOf(budget?.notes.orEmpty()) }
     var error by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
@@ -270,14 +270,51 @@ private fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, works
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Resumen económico", style = MaterialTheme.typography.titleMedium)
             FinanceLine("Presupuesto acordado", budget?.let { "${"%.2f".format(it.amountCents / 100.0)} €" } ?: "Sin presupuesto")
-            FinanceLine("Cobrado", "${"%.2f".format(costs.income)} €")
-            costs.pendingIncome?.let { FinanceLine("Pendiente de cobro", "${"%.2f".format(it)} €") }
+            FinanceLine("Ingresos cobrados", "${"%.2f".format(costs.income)} €")
+            costs.pendingIncome?.let { FinanceLine("Pendiente del presupuesto", "${"%.2f".format(it)} €") }
+            costs.collectionPercent?.let { percent ->
+                FinanceLine("Progreso de cobro", "${"%.1f".format(percent)} %")
+                LinearProgressIndicator(progress = { (percent / 100).coerceIn(0.0, 1.0).toFloat() }, modifier = Modifier.fillMaxWidth())
+            }
+            costs.excessIncome?.takeIf { it > 0 }?.let { FinanceLine("Exceso cobrado", "${"%.2f".format(it)} €") }
             HorizontalDivider()
-            FinanceLine("Personal (partes registrados)", "${"%.2f".format(costs.personnel)} €")
-            FinanceLine("Materiales utilizados", "${"%.2f".format(costs.materials)} €")
-            FinanceLine("Otros gastos", "${"%.2f".format(costs.otherExpenses)} €")
+            val expenses = state.movements.filter { it.projectId == projectId && !it.income }
+            val possible = com.example.gestorempresa.ui.advanced.stats.possibleCostMatches(state).count { it.projectId == projectId }
+            if (possible > 0) Text("$possible posible(s) coincidencia(s) sin vincular. Los importes se incluyen hasta que los revises.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            val independent = com.example.gestorempresa.ui.advanced.stats.unmatchedExpenses(state, expenses)
+            val supplierCosts = independent.filter { it.supplierId != null }.sumOf { it.amountCents }
+            val subcontractCosts = independent.filter { it.supplierId == null && (it.subcontractorId != null || it.category == "SUBCONTRATACIONES") }.sumOf { it.amountCents }
             FinanceLine("Costes registrados", "${"%.2f".format(costs.registeredExpenses)} €")
             FinanceLine("Resultado de gestión", "${"%+.2f".format(costs.result)} €", emphasized = true)
+            var breakdown by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
+            listOf("Ingresos", "Personal", "Materiales", "Subcontrataciones", "Otros gastos").forEach { category ->
+                TextButton(onClick = { breakdown = if (breakdown == category) null else category }) { Text("Ver $category") }
+                if (breakdown == category) {
+                    val lines = when (category) {
+                        "Personal" -> state.hours.filter { it.unidadTrabajoId == projectId }.map {
+                            "${it.fecha} · ${state.workerName(if (it.empleadoId != null) "EMPLEADO" else "SUBCONTRATADO", it.empleadoId ?: it.subcontratadoId ?: 0)} · ${it.horasTrabajadas} h · ${"%.2f".format(it.horasTrabajadas * it.costeHoraAplicado)} €"
+                        }
+                        "Materiales" -> state.materialUses.filter { it.unidadTrabajoId == projectId }.map { use ->
+                            val name = state.materials.firstOrNull { it.id == use.materialId }?.nombreMaterial ?: "Material"
+                            "${use.fecha} · $name · ${"%.2f".format(use.cantidad * use.precioUnitarioAplicado)} €"
+                        }
+                        else -> (if (category == "Ingresos") state.movements.filter { it.projectId == projectId && it.income }
+                            else com.example.gestorempresa.ui.advanced.stats.unmatchedExpenses(state,
+                                state.movements.filter { it.projectId == projectId && !it.income }).filter {
+                                when (category) {
+                                    "Proveedores" -> it.supplierId != null
+                                    "Subcontrataciones" -> it.subcontractorId != null || (it.supplierId == null && it.category == "SUBCONTRATACIONES")
+                                    else -> it.supplierId == null && it.subcontractorId == null && it.category != "SUBCONTRATACIONES"
+                                }
+                            }).map {
+                            val partner = it.supplierId?.let { id -> state.suppliers.firstOrNull { s -> s.id == id }?.nombreEmpresa }
+                                ?: it.subcontractorId?.let { id -> state.subcontractors.firstOrNull { s -> s.id == id }?.nombreComercial }
+                            "${it.date} · ${it.concept}${partner?.let { name -> " · $name" }.orEmpty()} · ${"%.2f".format(it.amountCents / 100.0)} €"
+                        }
+                    }
+                    lines.ifEmpty { listOf("Sin registros") }.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
             Text("El presupuesto acordado es la referencia de cobro. El pendiente resta los cobros; los costes se calculan por separado.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,12 +343,16 @@ private fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, works
         }) { Text(if (saving) "Guardando…" else "Guardar presupuesto") }
     }, dismissButton = {
         Row {
-            if (budget != null) TextButton(enabled = !saving, onClick = {
-                workspace.save({ deleteProjectBudget(projectId) }) { editing = false }
-            }) { Text("Quitar") }
+            if (budget != null) TextButton(enabled = !saving, onClick = { removing = true }) { Text("Quitar") }
             TextButton(enabled = !saving, onClick = { editing = false }) { Text("Cancelar") }
         }
     })
+    if (removing) AlertDialog(onDismissRequest = { removing = false }, title = { Text("¿Quitar presupuesto?") },
+        text = { Text("Los ingresos y gastos asociados se conservarán.") },
+        confirmButton = { TextButton(enabled = !saving, onClick = {
+            workspace.save({ deleteProjectBudget(projectId) }) { removing = false; editing = false }
+        }) { Text("Quitar presupuesto") } },
+        dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancelar") } })
 }
 
 @Composable
