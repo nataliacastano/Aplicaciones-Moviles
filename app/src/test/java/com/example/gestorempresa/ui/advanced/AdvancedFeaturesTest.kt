@@ -201,11 +201,11 @@ class EconomyTest {
 
     @Test fun payrollAndMaterialExpensesAreNotCountedTwice() {
         val state = HomeWorkspaceState(projects = listOf(project),
-            hours = listOf(RegistroHorasEntity(unidadTrabajoId = 1, empleadoId = 1, fecha = "2026-11-03", horasTrabajadas = 10.0, costeHoraAplicado = 15.0)),
+            hours = listOf(RegistroHorasEntity(id = 11, unidadTrabajoId = 1, empleadoId = 1, fecha = "2026-11-03", horasTrabajadas = 10.0, costeHoraAplicado = 15.0)),
             materialUses = listOf(ConsumoMaterialEntity(unidadTrabajoId = 1, materialId = 1, cantidad = 2.0, precioUnitarioAplicado = 10.0, fecha = "2026-11-03")),
             movements = listOf(
                 HomeMovement(projectId = 1, concept = "Cuota", amountCents = 100_000, income = true, date = "2026-11-15", category = "INGRESO"),
-                HomeMovement(projectId = 1, concept = "Nómina", amountCents = 15_000, income = false, date = "2026-11-30", category = "PERSONAL"),
+                HomeMovement(projectId = 1, concept = "Nómina", amountCents = 15_000, income = false, date = "2026-11-30", category = "PERSONAL", workHoursId = 11),
                 HomeMovement(projectId = 1, concept = "Gasolina", amountCents = 3_000, income = false, date = "2026-11-10", category = "TRANSPORTE")))
         val costs = state.projectCosts(1)
         assertEquals(150.0, costs.personnel, 0.001)
@@ -236,10 +236,10 @@ class EconomyTest {
     @Test fun agreedBudgetIsNotIncomeAndOperationalCostsAreCountedOnce() {
         val state = HomeWorkspaceState(projects = listOf(project),
             projectBudgets = listOf(com.example.gestorempresa.data.local.HomeProjectBudget(1, 100_000)),
-            materialUses = listOf(ConsumoMaterialEntity(unidadTrabajoId = 1, materialId = 3, cantidad = 50.0, precioUnitarioAplicado = 6.0, fecha = "2026-11-03")),
+            materialUses = listOf(ConsumoMaterialEntity(id = 12, unidadTrabajoId = 1, materialId = 3, cantidad = 50.0, precioUnitarioAplicado = 6.0, fecha = "2026-11-03")),
             movements = listOf(
                 HomeMovement(projectId = 1, concept = "Factura parcial", amountCents = 4_000, income = true, date = "2026-11-15", category = "INGRESO", periodType = "MENSUAL", periodStart = "2026-11-01", periodEnd = "2026-11-30"),
-                HomeMovement(projectId = 1, concept = "Compra azulejos", amountCents = 30_000, income = false, date = "2026-11-03", category = "MATERIALES")))
+                HomeMovement(projectId = 1, concept = "Compra azulejos", amountCents = 30_000, income = false, date = "2026-11-03", category = "MATERIALES", materialUseId = 12)))
         val costs = state.projectCosts(1)
         assertEquals(40.0, costs.income, 0.001)
         assertEquals(1000.0, costs.budget ?: 0.0, 0.001)

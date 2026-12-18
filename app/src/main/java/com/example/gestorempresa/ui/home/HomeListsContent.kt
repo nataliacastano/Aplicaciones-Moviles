@@ -1,5 +1,8 @@
 package com.example.gestorempresa.ui.home
 
+import com.example.gestorempresa.BuildConfig
+import androidx.compose.foundation.verticalScroll
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -92,6 +95,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var materialSupplierReturnToMaterial by rememberSaveable(companyId) { mutableStateOf(false) }
     var materialUsageReturnProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var materialUsageAutoSelectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    var showWorkerSchedule by rememberSaveable { mutableStateOf(false) }
     var scheduleWorkerKind by rememberSaveable(companyId) { mutableStateOf<String?>(null) }
     var scheduleWorkerId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var scheduleProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
@@ -118,6 +122,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     val saving by workspace.saving.collectAsStateWithLifecycle()
     val saveError by workspace.saveError.collectAsStateWithLifecycle()
     fun navigate(route: String) {
+        if (route == "web-registration") {
+            com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context)
+            return
+        }
         if (saving) return
         workspace.saveError.value = null
         val target = when (route) {
@@ -136,6 +144,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
             destination = target
         }
     }
+    if (showWorkerSchedule && scheduleWorkerKind != null && scheduleWorkerId != null) WorkerScheduleDialog(state, workspace, scheduleWorkerKind!! to scheduleWorkerId!!, onDismiss = { showWorkerSchedule = false }, onCalendar = { showWorkerSchedule = false; navigate("worker-schedule-calendar") })
     fun openQuickRegistration(sourceKind: QuickRegistrationKind? = null) {
         quickRegistrationSourceKind = sourceKind?.wireValue
         navigate("quick-registration")
@@ -151,7 +160,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
             selectedDetail = detail
             return
         }
-        if (destination == "project-materials" || destination == "project-documents" || destination == "project-workers") {
+        if (destination == "project-finance" || destination == "project-materials" || destination == "project-documents" || destination == "project-workers") {
             val returnDetail = projectSectionReturnDetail
             projectSectionReturnDetail = null
             projectSectionProjectId = null
@@ -165,6 +174,10 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         if (destination == "movement") {
             val returnDetail = movementReturnDetail
             movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; editingMovementId = null
+            if (previousDestinations.lastOrNull() == "project-finance" && projectSectionProjectId != null) {
+                destination = previousDestinations.removeAt(previousDestinations.lastIndex)
+                return
+            }
             if (returnDetail != null) {
                 if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
                 destination = returnDetail.kind.name; selectedDetail = returnDetail
@@ -182,6 +195,14 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                 if (previousDestinations.lastOrNull() == returnDetail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
                 destination = returnDetail.kind.name; selectedDetail = returnDetail
                 return
+            }
+        }
+        if (destination == "worker-schedule-calendar") {
+            val detail = scheduleReturnDetail
+            scheduleReturnDetail = null; scheduleWorkerKind = null; scheduleWorkerId = null
+            if (detail != null) {
+                if (previousDestinations.lastOrNull() == detail.kind.name) previousDestinations.removeAt(previousDestinations.lastIndex)
+                destination = detail.kind.name; selectedDetail = detail; return
             }
         }
         if (destination == "labor-calendar") {
@@ -385,18 +406,16 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 header = { AdvancedDetailHeader(detail, state, workspace, storage, templates) },
                                 primaryActions = {
                                     val project = state.projects.firstOrNull { it.id == detail.id }
-                                    if (detail.kind == CatalogKind.PROJECTS && project?.tipo == "PROYECTO") ProjectPrimaryAccesses(detail.id,
+                                    if (detail.kind == CatalogKind.PROJECTS && project != null) ProjectPrimaryAccesses(detail.id,
                                         onWorkers = { projectId ->
                                             projectSectionProjectId = projectId
                                             projectSectionReturnDetail = detail
                                             navigate("project-workers")
                                         },
                                         onExpenses = { projectId ->
-                                        // Mismos movimientos que la pantalla general, filtrados por el proyecto: no hay copias.
-                                        if (filtersBeforeProject == null) filtersBeforeProject = workspace.movementFilters.value
-                                        workspace.movementFilters.value = MovementFilterState(projectId = projectId)
-                                        movementsReturnDetail = detail
-                                        navigate("movements")
+                                        projectSectionProjectId = projectId
+                                        projectSectionReturnDetail = detail
+                                        navigate("project-finance")
                                         },
                                         onMaterials = { projectId ->
                                             projectSectionProjectId = projectId
@@ -449,8 +468,8 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                                 scheduleWorkerKind = "EMPLEADO"
                                                 scheduleWorkerId = selectedDetail!!.id
                                                 scheduleProjectId = null
-                                                navigate("labor-calendar")
-                                            }) { Text("Horario laboral") }
+                                                showWorkerSchedule = true
+                                            }) { Text("Asignar horario laboral") }
                                             Button(onClick = {
                                                 editingEmployeeId = selectedDetail!!.id
                                                 editingFromDetailId = selectedDetail!!.id
@@ -493,6 +512,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onPickLocation = { pickingLocationId = it })
                             destination == "stats" -> StatsScreen(state)
                             destination == "calendar" -> CalendarScreen(state, warnDays, onOpen = { selectedDetail = it }, onNotifyNow = onNotifyNow, templates = templates, includeExpiries = notifyExpiries, includeTasks = notifyTasks)
+                            destination == "worker-schedule-calendar" -> LaborCalendarScreen(state, workspace, initialWorker = scheduleWorkerKind?.let { k -> scheduleWorkerId?.let { k to it } }, openInitialEditor = false, onBack = { goBack() })
                             destination == "labor-calendar" -> LaborCalendarScreen(state, workspace,
                                 initialWorker = scheduleWorkerKind?.let { kind -> scheduleWorkerId?.let { id -> kind to id } },
                                 initialProject = scheduleProjectId, onBack = { goBack() }, onRegisterHours = { navigate("daily") }, onOpenRecord = {
@@ -500,6 +520,17 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                     destination = it.kind.name
                                     scheduleReturnDetail = null
                                 })
+                            destination == "project-finance" && projectSectionProjectId != null -> Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                                TextButton(onClick = { goBack() }) { Text("Volver a la ficha") }
+                                if (BuildConfig.QUICK_REGISTRATION_ENABLED || BuildConfig.DEBUG) TextButton(onClick = { com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context) }) { Text("Abrir Registro rápido web") }
+                                com.example.gestorempresa.ui.advanced.ProjectFinanceCard(projectSectionProjectId!!, state, workspace) { projectId, income ->
+                                    movementInitialProjectId = projectId
+                                    movementInitialIncome = income
+                                    movementReturnDetail = projectSectionReturnDetail
+                                    editingMovementId = null
+                                    navigate("movement")
+                                }
+                            }
                             destination == "project-materials" && projectSectionProjectId != null ->
                                 ProjectMaterialsAccessContent(projectSectionProjectId!!, state, workspace,
                                     onRegisterMaterial = { projectId ->
@@ -532,16 +563,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 },
                                 onDeleteProject = { projectId -> deletingItem = CatalogSelection(CatalogKind.PROJECTS, projectId) },
                                 onQuickRegistration = {
-                                    val sourceKind = when (kind) {
-                                        CatalogKind.EMPLOYEES -> QuickRegistrationKind.EMPLOYEE
-                                        CatalogKind.SUBCONTRACTORS -> QuickRegistrationKind.SUBCONTRACTOR
-                                        CatalogKind.SUPPLIERS -> QuickRegistrationKind.SUPPLIER
-                                        CatalogKind.MATERIALS -> QuickRegistrationKind.MATERIAL
-                                        // This catalog intentionally combines services and projects;
-                                        // the web form lets the user choose either real type.
-                                        CatalogKind.PROJECTS -> null
-                                    }
-                                    openQuickRegistration(sourceKind)
+                                    com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context)
                                 })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
                             destination == "movements" -> MovementsScreen(workspace, state, categoryStore,
@@ -582,7 +604,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                         // Al salir, el borrador anterior no debe reaparecer al editar otra vez.
                                         formStateHolder.removeState(destination); goBack()
                                     },
-                                        onQuickRegistration = { openQuickRegistration() },
+                                        onQuickRegistration = { com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context) },
                                         editingEmployee = if (destination == "employee-edit") state.employees.firstOrNull { it.id == editingEmployeeId } else null,
                                         storage = storage,
                                         onOpenAttachment = { viewingAttachmentId = it.id })
@@ -594,7 +616,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination in listOf("subcontractor-new", "supplier-new", "material-new", "assignment", "obligation-new", "task-new") ->
                                 formStateHolder.SaveableStateProvider(destination) {
                                     ModuleRecordForm(route = destination, state = state, vm = workspace, initialSupplierId = materialSupplierId,
-                                        onQuickRegistration = { openQuickRegistration() },
+                                        onQuickRegistration = { com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb(context) },
                                         onRegisterSupplier = {
                                             materialSupplierReturnToMaterial = destination == "material-new"
                                             navigate("supplier-new")

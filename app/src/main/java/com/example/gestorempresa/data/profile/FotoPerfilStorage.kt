@@ -36,8 +36,19 @@ class FotoPerfilStorage @Inject constructor(@ApplicationContext private val cont
             }
             val bitmap = requireNotNull(decodePhotoBitmap(original.path, 1024)) { "El archivo no es una imagen válida" }
             destino.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
+            val uri = Uri.parse(uriImagen)
+            if (uri.scheme == "file") {
+                val source = File(uri.path.orEmpty() + ".source")
+                val cache = context.cacheDir.canonicalFile
+                if (source.isFile && source.canonicalPath.startsWith(cache.path + File.separator))
+                    source.copyTo(File(destino.path + ".source"), overwrite = false)
+                val frame = File(uri.path.orEmpty() + ".frame")
+                if (frame.isFile && frame.canonicalPath.startsWith(cache.path + File.separator))
+                    frame.copyTo(File(destino.path + ".frame"), overwrite = false)
+            }
+            bitmap.recycle()
             destino.absolutePath
-        } catch (e: Exception) { destino.delete(); throw e }
+        } catch (e: Exception) { destino.delete(); File(destino.path + ".source").delete(); File(destino.path + ".frame").delete(); throw e }
         finally { original.delete() }
     }
 
@@ -50,6 +61,8 @@ class FotoPerfilStorage @Inject constructor(@ApplicationContext private val cont
 
     suspend fun borrar(ruta: String?) = withContext(Dispatchers.IO) {
         val file = ruta?.let(::File)?.canonicalFile ?: return@withContext
-        if (file.path.startsWith(carpeta.canonicalPath + File.separator)) file.delete()
+        if (file.path.startsWith(carpeta.canonicalPath + File.separator)) {
+            File(file.path + ".source").delete(); File(file.path + ".frame").delete(); file.delete()
+        }
     }
 }

@@ -56,10 +56,21 @@ import kotlinx.coroutines.launch
 internal fun positiveNumber(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
     ?.takeIf { it.isFinite() && it > 0 && it <= 1_000_000_000 }
 internal fun moneyCents(text: String): Long? = try {
+    require(Regex("[0-9]+([.,][0-9]{1,2})?").matches(text.trim()))
     BigDecimal(text.trim().replace(',', '.')).setScale(2, RoundingMode.UNNECESSARY)
         .movePointRight(2).longValueExact().takeIf { it > 0 && it <= 100_000_000_000L }
 } catch (_: Exception) { null }
 internal fun validDate(value: String): Boolean = parseDate(value) != null
+
+@Composable
+internal fun BudgetEntryField(value: String, onChange: (String) -> Unit, enabled: Boolean, showError: Boolean = false) {
+    val invalid = value.isNotBlank() && moneyCents(value) == null
+    OutlinedTextField(value, onChange, label = { Text("Presupuesto acordado (€)") }, enabled = enabled,
+        singleLine = true, modifier = Modifier.fillMaxWidth(), isError = showError && invalid,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        supportingText = { Text(if (showError && invalid) "Introduce un importe positivo con hasta dos decimales."
+            else "Opcional. No se contabiliza como cobro.") })
+}
 
 internal fun formatMovementAmount(amountCents: Long, income: Boolean): String {
     val currency = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("es-ES")).apply {
@@ -107,6 +118,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         var locationLongitude by rememberSaveable { mutableStateOf<Double?>(null) }
         var date by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
         var endDate by rememberSaveable { mutableStateOf("") }
+        var budgetAmount by rememberSaveable { mutableStateOf("") }
         var amount by rememberSaveable { mutableStateOf("") }
         var rate by rememberSaveable { mutableStateOf("0") }
         var projectId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -124,6 +136,8 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         val pendingScansState = rememberPendingScannedDocuments()
         var pendingScans by pendingScansState
         var scanningLaborDocument by rememberSaveable(editingEmployee?.id) { mutableStateOf(false) }
+        var laborScanSource by rememberSaveable(editingEmployee?.id) { mutableStateOf("ELEGIR") }
+        var choosingLaborSource by remember { mutableStateOf(false) }
         val scrollState = rememberScrollState()
         val saving by vm.saving.collectAsStateWithLifecycle()
         val saveError by vm.saveError.collectAsStateWithLifecycle()
@@ -145,7 +159,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
             residence = ""; address = ""; salary = ""; email = ""
             phoneRegion = InternationalPhones.restore("").region; phone = ""
             client = ""; location = ""; locationLatitude = null; locationLongitude = null
-            date = LocalDate.now().toString(); endDate = ""; amount = ""; rate = "0"
+            date = LocalDate.now().toString(); endDate = ""; amount = ""; rate = "0"; budgetAmount = ""
             projectId = null
             employeeId = null; error = null; attemptedSave = false; vm.saveError.value = null
         }
@@ -252,10 +266,16 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 Text("Documentación laboral", style = MaterialTheme.typography.titleMedium)
                 Text("Añade contratos, certificados u otros documentos con cámara, galería o PDF. Se guardarán en este dispositivo y asociados al empleado.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(enabled = !saving && storage != null, onClick = { scanningLaborDocument = true }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Hacer foto o elegir páginas")
+                OutlinedButton(enabled = !saving && storage != null, onClick = { choosingLaborSource = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Añadir documentación con cámara o galería")
                 }
-                PendingPdfDocumentsEditor(pendingPdfs, { pendingPdfs = it }, enabled = !saving && storage != null, categories = categoriesFor("EMPLEADO"))
+                if (choosingLaborSource) androidx.compose.material3.AlertDialog(onDismissRequest = { choosingLaborSource = false }, title = { Text("Añadir documentación") }, text = {
+                    Column {
+                        androidx.compose.material3.TextButton(onClick = { choosingLaborSource = false; laborScanSource = "CAMARA"; scanningLaborDocument = true }) { Text("Escanear con cámara") }
+                        androidx.compose.material3.TextButton(onClick = { choosingLaborSource = false; laborScanSource = "GALERIA"; scanningLaborDocument = true }) { Text("Seleccionar fotografías") }
+                    }
+                }, confirmButton = { androidx.compose.material3.TextButton(onClick = { choosingLaborSource = false }) { Text("Cancelar") } })
+                PendingPdfDocumentsEditor(pendingPdfs, { pendingPdfs = it }, enabled = !saving && storage != null, categories = categoriesFor("EMPLEADO"), storage = storage)
                 pendingScans.forEachIndexed { index, doc ->
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -277,6 +297,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                 Text(if (type == "SERVICIO") "Servicio: actividad o trabajo concreto que realiza la empresa, como limpiar una peluquería cada semana." else "Proyecto: conjunto de trabajos relacionados que se desarrollan durante un periodo, como la reforma integral de un local.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EntryField(if (type == "SERVICIO") "Nombre del servicio o local *" else "Nombre del proyecto *", title, { title = it }, !saving)
                 WorkClientField(client, { client = it }, !saving, state.projects.map { it.clienteNombre })
+                BudgetEntryField(budgetAmount, { budgetAmount = it }, !saving, attemptedSave)
                 AddressAutocompleteField(location, { typed ->
                     location = typed
                     locationLatitude = null
@@ -346,11 +367,12 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                         }
                         "project-new" -> {
                             if (title.isBlank() || location.isBlank()) error = "Completa el nombre y la ubicación."
+                            else if (budgetAmount.isNotBlank() && moneyCents(budgetAmount) == null) error = "Revisa el presupuesto acordado."
                             else if (!validDate(date) || (endDate.isNotBlank() && (!validDate(endDate) || endDate < date))) error = "Revisa las fechas; el fin no puede ser anterior al inicio."
-                            else vm.save({ addProject(UnidadTrabajoEntity(titulo = title.trim(), tipo = type,
+                            else vm.save({ addProjectWithBudget(UnidadTrabajoEntity(titulo = title.trim(), tipo = type,
                                 clienteNombre = client.trim(), direccionUbicacion = location.trim(), fechaInicio = date,
                                 fechaFin = if (type == "PROYECTO") endDate.ifBlank { null } else null,
-                                latitud = locationLatitude, longitud = locationLongitude)) }, ::finishBasicEntry)
+                                latitud = locationLatitude, longitud = locationLongitude), moneyCents(budgetAmount)) }, ::finishBasicEntry)
                         }
                         else -> {
                             val p = projectId
@@ -380,6 +402,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
         if (scanningLaborDocument && storage != null) DocumentScanDialog(
             ownerKind = "EMPLEADO", ownerId = editingEmployee?.id ?: 0L, storage = storage, workspace = vm,
             onDocumentCaptured = { captured -> pendingScans = pendingScans + captured },
+            initialGallery = laborScanSource == "GALERIA", initialCamera = laborScanSource == "CAMARA",
             onDismiss = { scanningLaborDocument = false }
         )
     }
@@ -419,25 +442,11 @@ internal fun ClassificationSurface(title: String, content: @Composable ColumnSco
     }
 }
 
-/** Editable catalog field: existing local values are searchable and new values remain allowed. */
+/** Free text, independent of any other project's client. */
 @Composable
 internal fun WorkClientField(value: String, onChange: (String) -> Unit, enabled: Boolean, clients: List<String>) {
-    var expanded by remember { mutableStateOf(false) }
-    val options = remember(clients, value) {
-        clients.map(String::trim).filter(String::isNotBlank).distinctBy { it.normalizedSearch() }
-            .filter { value.isBlank() || it.normalizedSearch().contains(value.normalizedSearch()) }.take(12)
-    }
-    Box {
-        OutlinedTextField(value, { onChange(it); expanded = true }, label = { Text("Cliente (opcional)") },
-            enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            supportingText = { Text("Cliente propio de este registro, si corresponde.") })
-        DropdownMenu(expanded = expanded && options.isNotEmpty(), onDismissRequest = { expanded = false },
-            modifier = Modifier.heightIn(max = 280.dp)) {
-            options.forEach { option ->
-                DropdownMenuItem(text = { Text(option) }, onClick = { onChange(option); expanded = false })
-            }
-        }
-    }
+    OutlinedTextField(value, onChange, label = { Text("Cliente (opcional)") },
+        enabled = enabled, singleLine = true, modifier = Modifier.fillMaxWidth())
 }
 
 @Composable

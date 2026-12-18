@@ -149,7 +149,7 @@ fun MessageComposerDialog(contact: ContactInfo, state: HomeWorkspaceState, templ
                 if (template.title == CUSTOM_TEMPLATE) Text("Puedes usar huecos como [NOMBRE] o [FECHA] y se rellenarán abajo.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (projectId != null) Text("Contexto: ${state.projects.firstOrNull { it.id == projectId }?.titulo ?: "Proyecto"}", style = MaterialTheme.typography.bodySmall)
-                if (usesMaterials) MaterialMessageEditor(materialLines, { materialLines = it }, state)
+                if (usesMaterials) MaterialMessageEditor(materialLines, { materialLines = it }, state, contact.id)
                 if (usesServices) ServiceMessageEditor(serviceIds.toList(), { serviceIds = it.toLongArray() }, state, projectId, onCreateService)
                 placeholders.filterNot { (usesMaterials && it in setOf("MATERIALES", "MATERIAL")) || (usesServices && it == "SERVICIO") }.forEach { key ->
                     MessageFieldEditor(key, values[key].orEmpty(), { values[key] = it }, contact, state, fieldErrors[key], showErrors = triedToSend)

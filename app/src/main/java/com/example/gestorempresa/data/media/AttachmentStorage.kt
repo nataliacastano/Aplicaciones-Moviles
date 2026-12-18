@@ -37,8 +37,16 @@ class AttachmentStorage(context: Context, companyId: Long) {
     suspend fun importCameraPhoto(file: File, prefix: String): StoredFile = withContext(Dispatchers.IO) {
         check(file.isFile && file.length() > 0) { "La cámara no ha guardado la foto" }
         val target = newFile(prefix, "jpg")
-        file.copyTo(target, overwrite = true)
+        try {
+            file.copyTo(target, overwrite = true)
+            val source = File(file.path + ".source")
+            if (source.isFile) source.copyTo(File(target.path + ".source"), overwrite = false)
+            val frame = File(file.path + ".frame")
+            if (frame.isFile) frame.copyTo(File(target.path + ".frame"), overwrite = false)
+        } catch (e: Exception) { target.delete(); File(target.path + ".source").delete(); File(target.path + ".frame").delete(); throw e }
         file.delete()
+        File(file.path + ".source").delete()
+        File(file.path + ".frame").delete()
         StoredFile(target.absolutePath, "Foto ${java.time.LocalDate.now()}", "image/jpeg")
     }
 
@@ -141,7 +149,11 @@ class AttachmentStorage(context: Context, companyId: Long) {
     /** Borra un archivo. Solo borra dentro de la carpeta de la empresa, nunca otros archivos. */
     suspend fun delete(path: String?) = withContext(Dispatchers.IO) {
         val file = path?.let(::File) ?: return@withContext
-        if (file.canonicalPath.startsWith(folder.canonicalPath + File.separator)) file.delete()
+        if (file.canonicalPath.startsWith(folder.canonicalPath + File.separator)) {
+            File(file.path + ".source").delete()
+            File(file.path + ".frame").delete()
+            file.delete()
+        }
     }
 
     companion object {

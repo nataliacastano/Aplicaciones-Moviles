@@ -6,6 +6,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.platform.LocalContext
+import com.example.gestorempresa.ui.quickregistration.openQuickRegistrationWeb
 import android.content.Intent
 import android.provider.Settings
 import com.example.gestorempresa.ui.advanced.dates.DueDateNotifications
@@ -80,6 +81,7 @@ fun SettingsContent(
     notificacionesPermitidas: Boolean = true,
     onAbrirNotificacionesSistema: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val securityAnchor = remember { BringIntoViewRequester() }
     val notificationsAnchor = remember { BringIntoViewRequester() }
@@ -116,6 +118,7 @@ fun SettingsContent(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text("Ajustes", style = MaterialTheme.typography.headlineMedium)
+            OutlinedButton(onClick = { openQuickRegistrationWeb(context) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir Registro rápido web") }
             OutlinedButton(onClick = { mostrarGuia = true }, modifier = Modifier.fillMaxWidth()) { Text("Abrir guía de uso") }
             Column(Modifier.bringIntoViewRequester(notificationsAnchor)) {
                 SeccionNotificaciones(state.ajustes, onAvisosVencimientos, onDiasAntelacion, onAvisosTareas)

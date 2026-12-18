@@ -147,7 +147,7 @@ fun openExternally(context: android.content.Context, storage: AttachmentStorage,
 
 /** Muestra cada página del PDF como imagen, renderizándolas solo cuando aparecen en pantalla. */
 @Composable
-private fun PdfPages(path: String) {
+internal fun PdfPages(path: String) {
     var failed by remember(path) { mutableStateOf(false) }
     val renderer by produceState<PdfRenderer?>(null, path) {
         value = withContext(Dispatchers.IO) {

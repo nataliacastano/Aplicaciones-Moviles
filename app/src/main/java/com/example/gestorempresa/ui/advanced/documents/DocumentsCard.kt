@@ -64,6 +64,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
     val documents = state.attachments.filter { it.ownerKind == ownerKind && it.ownerId == ownerId && it.type == "DOCUMENTO" }
     val saving by workspace.saving.collectAsState()
     var pendingUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewUri by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingName by rememberSaveable { mutableStateOf("") }
     var pendingMime by rememberSaveable { mutableStateOf("") }
     var replacingId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -72,6 +73,8 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
     var replacementName by rememberSaveable { mutableStateOf("") }
     var replacementMime by rememberSaveable { mutableStateOf("") }
     var scanning by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
+    var scanSource by rememberSaveable(ownerKind, ownerId) { mutableStateOf("ELEGIR") }
+    var choosingDocument by remember { mutableStateOf(false) }
     var pickError by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<HomeAttachment?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -135,20 +138,28 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
                 }
             }
             pickError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-            OutlinedButton(enabled = !saving && !scanning, onClick = { scanning = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Escanear documento · varias páginas")
-            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(enabled = !saving, onClick = { pickError = null; picker.launch(mimeTypes) }) { Text("Adjuntar documento") }
+                Button(enabled = !saving, onClick = { pickError = null; choosingDocument = true }) { Text("Adjuntar documento") }
                 extraActions()
             }
         }
     }
 
-    if (scanning) DocumentScanDialog(ownerKind, ownerId, storage, workspace) { scanning = false }
+    if (choosingDocument) AlertDialog(onDismissRequest = { choosingDocument = false }, title = { Text("Adjuntar documento") }, text = {
+        Column {
+            TextButton(onClick = { choosingDocument = false; scanSource = "CAMARA"; scanning = true }) { Text("Escanear con cámara") }
+            TextButton(onClick = { choosingDocument = false; scanSource = "GALERIA"; scanning = true }) { Text("Seleccionar fotografías de la galería") }
+            TextButton(onClick = { choosingDocument = false; picker.launch(arrayOf("application/pdf")) }) { Text("Seleccionar archivo PDF") }
+            TextButton(onClick = { choosingDocument = false; picker.launch(mimeTypes) }) { Text("Otros documentos compatibles") }
+        }
+    }, confirmButton = { TextButton(onClick = { choosingDocument = false }) { Text("Cancelar") } })
+    if (scanning) DocumentScanDialog(ownerKind, ownerId, storage, workspace,
+        initialGallery = scanSource == "GALERIA", initialCamera = scanSource == "CAMARA") { scanning = false }
 
     pendingUri?.let { uri ->
         AttachDocumentDialog(categoriesFor(ownerKind), saving, workspace.saveError.collectAsState().value, fileName = pendingName,
+            onPreview = if (pendingMime == "application/pdf") { { previewUri = uri } } else null,
             onDismiss = {
                 runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
                 pendingUri = null; pendingName = ""; pendingMime = ""; workspace.saveError.value = null
@@ -165,6 +176,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
             }) { pendingUri = null; pendingName = ""; pendingMime = "" }
         }
     }
+    previewUri?.let { uri -> DocumentUriPreview(uri, storage) { previewUri = null } }
     replacementUri?.let { uri ->
         val target = documents.firstOrNull { it.id == replacementId }
         fun cancelReplacement() {
@@ -201,7 +213,7 @@ fun DocumentsCard(ownerKind: String, ownerId: Long, state: HomeWorkspaceState, s
 
 /** Pide el nombre, el tipo y la fecha de caducidad (opcional) del documento elegido. */
 @Composable
-private fun AttachDocumentDialog(categories: List<String>, saving: Boolean, saveError: String?, fileName: String = "", onDismiss: () -> Unit,
+private fun AttachDocumentDialog(categories: List<String>, saving: Boolean, saveError: String?, fileName: String = "", onPreview: (() -> Unit)? = null, onDismiss: () -> Unit,
     onConfirm: (description: String, category: String, expiresAt: String?) -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(categories.first()) }
@@ -212,6 +224,7 @@ private fun AttachDocumentDialog(categories: List<String>, saving: Boolean, save
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (fileName.isNotBlank()) Text("Archivo: $fileName", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                onPreview?.let { TextButton(onClick = it) { Text("Previsualizar PDF") } }
                 OutlinedTextField(name, { name = it }, label = { Text("Descripción (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ChoiceField("Tipo", categoryLabel(category), categories.map(::categoryLabel), !saving) { label ->
                     category = categories.first { categoryLabel(it) == label }

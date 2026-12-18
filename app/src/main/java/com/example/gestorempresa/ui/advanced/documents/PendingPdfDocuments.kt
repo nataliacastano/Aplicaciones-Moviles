@@ -45,13 +45,14 @@ fun rememberPendingPdfs(): MutableState<List<PendingPdf>> = rememberSaveable(sav
  */
 @Composable
 fun PendingPdfDocumentsEditor(documents: List<PendingPdf>, onChange: (List<PendingPdf>) -> Unit,
-    enabled: Boolean = true, categories: List<String> = signupDocumentCategories) {
+    enabled: Boolean = true, categories: List<String> = signupDocumentCategories, storage: AttachmentStorage? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var category by rememberSaveable { mutableStateOf(categories.first()) }
     var title by rememberSaveable { mutableStateOf("") }
     var expiresAt by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var previewUri by rememberSaveable { mutableStateOf<String?>(null) }
     val latestDocuments by rememberUpdatedState(documents)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -86,10 +87,12 @@ fun PendingPdfDocumentsEditor(documents: List<PendingPdf>, onChange: (List<Pendi
                     Text("${categoryLabel(doc.category)} · ${doc.fileName}${doc.expiresAt?.let { " · Caduca: $it" }.orEmpty()}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (doc.mimeType == "application/pdf" && storage != null) TextButton(onClick = { previewUri = doc.uri }) { Text("Ver") }
                 TextButton(enabled = enabled, onClick = { releasePendingPdfs(context, listOf(doc)); onChange(documents - doc) }) { Text("Quitar") }
             }
         }
     }
+    if (storage != null) previewUri?.let { uri -> DocumentUriPreview(uri, storage) { previewUri = null } }
 }
 
 /**

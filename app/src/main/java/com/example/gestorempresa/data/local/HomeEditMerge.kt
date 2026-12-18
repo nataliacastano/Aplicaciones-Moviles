@@ -115,7 +115,12 @@ internal fun mergeMovementEdit(base: HomeMovement, edited: HomeMovement, latest:
         periodType = field("periodo", base.periodType, edited.periodType, latest.periodType),
         periodStart = field("inicio del periodo", base.periodStart, edited.periodStart, latest.periodStart),
         periodEnd = field("fin del periodo", base.periodEnd, edited.periodEnd, latest.periodEnd),
-        notes = field("notas", base.notes, edited.notes, latest.notes)
+        notes = field("notas", base.notes, edited.notes, latest.notes),
+        paymentStatus = field("estado de pago", base.paymentStatus, edited.paymentStatus, latest.paymentStatus),
+        supplierId = field("proveedor", base.supplierId, edited.supplierId, latest.supplierId),
+        subcontractorId = field("subcontratista", base.subcontractorId, edited.subcontractorId, latest.subcontractorId),
+        materialUseId = field("consumo de material", base.materialUseId, edited.materialUseId, latest.materialUseId),
+        workHoursId = field("registro de horas", base.workHoursId, edited.workHoursId, latest.workHoursId)
     )
     return EditMerge(value, conflicts)
 }

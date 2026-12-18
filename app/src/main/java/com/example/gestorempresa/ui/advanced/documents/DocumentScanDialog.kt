@@ -83,6 +83,8 @@ fun DocumentScanDialog(
     storage: AttachmentStorage,
     workspace: HomeWorkspaceViewModel,
     onDocumentCaptured: ((PendingScannedDocument) -> Unit)? = null,
+    initialGallery: Boolean = false,
+    initialCamera: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -103,28 +105,42 @@ fun DocumentScanDialog(
     var choosingSource by remember { mutableStateOf(false) }
     var pendingCropPath by rememberSaveable(ownerKind, ownerId) { mutableStateOf<String?>(null) }
     var previewPath by rememberSaveable(ownerKind, ownerId) { mutableStateOf<String?>(null) }
+    var pdfPreview by rememberSaveable(ownerKind, ownerId) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var queue by rememberSaveable(ownerKind, ownerId) { mutableStateOf(emptyList<String>()) }
+    var replacingIndex by rememberSaveable(ownerKind, ownerId) { mutableStateOf(-1) }
+    var editingPage by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
+    var sourceLaunched by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var error by rememberSaveable(ownerKind, ownerId) { mutableStateOf<String?>(null) }
     val latestOnCaptured by rememberUpdatedState(onDocumentCaptured)
-    val picker = rememberPhotoPicker(storage) { sources ->
-        val source = sources.firstOrNull() ?: return@rememberPhotoPicker
-        if (busy || pages.size >= MAX_SCANNED_PAGES) return@rememberPhotoPicker
-        scope.launch {
+    val picker = rememberPhotoPicker(storage, multiple = true) { sources ->
+        if (sources.isNotEmpty() && !busy) scope.launch {
             busy = true
-            var prepared: File? = null
+            val prepared = mutableListOf<String>()
             try {
-                prepared = withContext(Dispatchers.IO) { adjustmentStore.prepare(source) }
-                pendingCropPath = prepared.absolutePath
-                prepared = null
+                for (source in sources.take(if (replacingIndex >= 0) 1 else MAX_SCANNED_PAGES - pages.size)) {
+                    prepared += adjustmentStore.prepare(source).absolutePath
+                }
+                queue = queue + prepared
                 error = null
             } catch (cancelled: CancellationException) {
-                throw cancelled
+                prepared.forEach(adjustmentStore::discard); throw cancelled
             } catch (_: Exception) {
-                error = "No se pudo leer la fotografía. Elige otra o vuelve a hacerla."
-            } finally {
-                prepared?.let { adjustmentStore.discard(it.absolutePath) }
-                busy = false
-            }
+                prepared.forEach(adjustmentStore::discard)
+                error = "No se pudieron leer las fotografías seleccionadas."
+            } finally { busy = false }
+        }
+    }
+    LaunchedEffect(queue, pendingCropPath, busy) {
+        if (!busy && pendingCropPath == null && queue.isNotEmpty()) {
+            pendingCropPath = queue.first()
+            queue = queue.drop(1)
+        }
+    }
+    LaunchedEffect(initialGallery, initialCamera) {
+        if (!sourceLaunched) {
+            sourceLaunched = true
+            if (initialGallery) picker.pickFromGallery() else if (initialCamera) picker.takePhoto()
         }
     }
 
@@ -142,20 +158,31 @@ fun DocumentScanDialog(
                 pendingCropPath = null
                 error = "La fotografía temporal ya no está disponible. Vuelve a hacerla o selecciónala de nuevo."
             }
-        } else DocumentPageCropDialog(path,
+        } else DocumentPageCropDialog(path, initialPage = if (editingPage) pages.getOrNull(replacingIndex) else null,
             onConfirm = { cropped ->
-                pages = pages + cropped.absolutePath
+                if (replacingIndex in pages.indices) {
+                    adjustmentStore.discard(pages[replacingIndex])
+                    pages = pages.toMutableList().apply { set(replacingIndex, cropped.absolutePath) }
+                } else pages = pages + cropped.absolutePath
+                replacingIndex = -1
                 adjustmentStore.discard(path)
+                editingPage = false
                 pendingCropPath = null
                 error = null
             },
             onCancel = {
                 adjustmentStore.discard(path)
                 pendingCropPath = null
+                editingPage = false
+                replacingIndex = -1
             })
     }
 
     fun discardDraft() {
+        pdfPreview?.let(storage::deletePendingFile)
+        pdfPreview = null
+        queue.forEach(adjustmentStore::discard)
+        queue = emptyList()
         pages.forEach(adjustmentStore::discard)
         pages = emptyList()
         pendingCropPath?.let(adjustmentStore::discard)
@@ -176,16 +203,49 @@ fun DocumentScanDialog(
                         Text("Página ${index + 1}", Modifier.weight(1f).alignByBaseline())
                         TextButton(enabled = !busy && index > 0, onClick = { pages = moveDocumentPage(pages, index, index - 1) }) { Text("↑") }
                         TextButton(enabled = !busy && index < pages.lastIndex, onClick = { pages = moveDocumentPage(pages, index, index + 1) }) { Text("↓") }
+                        if (File(path + ".source").isFile) TextButton(enabled = !busy, onClick = {
+                            val source = File(path + ".source")
+                            scope.launch {
+                                try {
+                                    val copy = withContext(Dispatchers.IO) { source.copyTo(File(source.parentFile, "edicion_" + java.util.UUID.randomUUID())) }
+                                    replacingIndex = index; editingPage = true; pendingCropPath = copy.absolutePath
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = "No se pudo abrir la página original." }
+                            }
+                        }) { Text("Editar") }
+                        TextButton(enabled = !busy && pages.size < MAX_SCANNED_PAGES, onClick = {
+                            scope.launch {
+                                try {
+                                    val copy = withContext(Dispatchers.IO) { File(path).copyTo(File(path).resolveSibling("pagina_${java.util.UUID.randomUUID()}.jpg")) }
+                                    for (suffix in listOf(".source", ".corners", ".effects")) {
+                                        val sidecar = File(path + suffix)
+                                        if (sidecar.isFile) withContext(Dispatchers.IO) { sidecar.copyTo(File(copy.path + suffix)) }
+                                    }
+                                    pages = pages.toMutableList().apply { add(index + 1, copy.absolutePath) }
+                                } catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { error = "No se pudo repetir la página." }
+                            }
+                        }) { Text("Repetir") }
+                        TextButton(enabled = !busy, onClick = { replacingIndex = index; choosingSource = true }) { Text("Sustituir") }
                         TextButton(enabled = !busy, onClick = {
                             adjustmentStore.discard(path)
                             pages = pages.filterIndexed { pageIndex, _ -> pageIndex != index }
                         }) { Text("Quitar") }
                     }
                 }
-                OutlinedButton(enabled = !busy && pages.size < MAX_SCANNED_PAGES, onClick = { choosingSource = true }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(enabled = !busy && pages.size < MAX_SCANNED_PAGES, onClick = { replacingIndex = -1; choosingSource = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (pages.isEmpty()) "Hacer foto o elegir primera página" else "Añadir otra página (${pages.size}/$MAX_SCANNED_PAGES)")
                 }
                 if (pages.isNotEmpty()) {
+                    TextButton(enabled = !busy, onClick = {
+                        busy = true
+                        scope.launch {
+                            try { pdfPreview = storage.savePendingGenerated("vista_previa", "pdf") { writeScannedPdf(pages, it) } }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { error = "No se pudo preparar la vista previa. Las páginas se conservan." }
+                            finally { busy = false }
+                        }
+                    }) { Text("Previsualizar PDF") }
                     ChoiceField("Tipo de documento", categoryLabel(category), categories.map(::categoryLabel), !busy) { label ->
                         category = categories.first { categoryLabel(it) == label }
                     }
@@ -251,6 +311,18 @@ fun DocumentScanDialog(
             TextButton(enabled = !busy && !saving, onClick = { discardDraft(); onDismiss() }) { Text("Cancelar") }
         }
     )
+
+    pdfPreview?.let { path ->
+        fun closePdf() { storage.deletePendingFile(path); pdfPreview = null }
+        Dialog(onDismissRequest = ::closePdf, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                Column(Modifier.fillMaxSize().padding(12.dp)) {
+                    TextButton(onClick = ::closePdf) { Text("Cerrar vista previa") }
+                    PdfPages(path)
+                }
+            }
+        }
+    }
 
     previewPath?.let { path ->
         Dialog(onDismissRequest = { previewPath = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {

@@ -76,14 +76,12 @@ fun rememberImageCaptureFlow(storage: AttachmentStorage, title: String, circleGu
             LaunchedEffect(path) { pendingPath = null; reportError("La imagen ya no está disponible. Vuelve a elegirla.") }
         } else PhotoAdjustmentScreen(path, title = "Ajustar imagen", circleGuide = circleGuide,
             onConfirm = { cropped ->
-                pendingPath = null
-                store.discard(path)
-                scope.launch {
-                    try { latestConfirmed(cropped) }
-                    catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { reportError("No se ha podido guardar la imagen. Inténtalo de nuevo.") }
-                    finally { store.discard(cropped.path) }
-                }
+                try {
+                    latestConfirmed(cropped)
+                    pendingPath = null
+                    store.discard(path)
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { reportError("No se ha podido guardar la imagen. Inténtalo de nuevo."); throw e }
             },
             onCancel = { pendingPath = null; store.discard(path) })
     }

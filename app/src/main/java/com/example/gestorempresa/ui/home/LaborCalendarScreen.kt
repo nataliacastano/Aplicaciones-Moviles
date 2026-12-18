@@ -31,7 +31,7 @@ private val weekdays = listOf(
 /** Agenda laboral: turnos planificados y fechas reales ya registradas en el calendario compartido. */
 @Composable
 fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, initialWorker: Pair<String, Long>? = null,
-    initialProject: Long? = null, onBack: () -> Unit = {}, onRegisterHours: () -> Unit = {}, onOpenRecord: (CatalogSelection) -> Unit = {}) {
+    initialProject: Long? = null, openInitialEditor: Boolean = true, onBack: () -> Unit = {}, onRegisterHours: () -> Unit = {}, onOpenRecord: (CatalogSelection) -> Unit = {}) {
     val today = LocalDate.now()
     var selectedDateText by rememberSaveable { mutableStateOf(today.toString()) }
     var view by rememberSaveable { mutableStateOf("DÍA") }
@@ -39,13 +39,13 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
     var workerKindFilter by rememberSaveable { mutableStateOf(initialWorker?.first ?: "EMPLEADO") }
     var projectFilter by rememberSaveable { mutableStateOf(initialProject) }
     var showEditor by rememberSaveable { mutableStateOf(initialProject != null) }
-    var showWeeklyEditor by rememberSaveable { mutableStateOf(initialWorker != null && initialProject == null) }
+    var showWeeklyEditor by rememberSaveable { mutableStateOf(openInitialEditor && initialWorker != null && initialProject == null) }
     var editingShift by remember { mutableStateOf<HomeShift?>(null) }
     var editingWeekly by remember { mutableStateOf<HomeWeeklyTime?>(null) }
     val saving by vm.saving.collectAsState()
     val saveError by vm.saveError.collectAsState()
-    LaunchedEffect(initialWorker, initialProject) {
-        if (initialWorker != null && initialProject == null) { showWeeklyEditor = true; showEditor = false }
+    LaunchedEffect(initialWorker, initialProject, openInitialEditor) {
+        if (openInitialEditor && initialWorker != null && initialProject == null) { showWeeklyEditor = true; showEditor = false }
         if (initialProject != null) { showEditor = true; showWeeklyEditor = false }
     }
     val selectedDate = runCatching { LocalDate.parse(selectedDateText) }.getOrDefault(today)
@@ -103,13 +103,13 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
             Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(state.workerName(shift.workerKind, shift.workerId), style = MaterialTheme.typography.titleSmall)
-                    Text(state.projects.firstOrNull { it.id == shift.projectId }?.titulo ?: "Servicio eliminado")
+                    Text(if (shift.projectId == 0L) "Toda la empresa" else state.projects.firstOrNull { it.id == shift.projectId }?.titulo ?: "Servicio eliminado")
                     Text("${shift.startTime}–${shift.endTime} · ${if (shift.weekdays.isBlank()) shift.startDate else "Recurrente hasta ${shift.endDate}"}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (shift.weekdays.isNotBlank()) Text(shift.weekdays.split(',').mapNotNull { it.toIntOrNull() }.mapNotNull { n -> weekdays.firstOrNull { it.first.value == n }?.second }.joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { onOpenRecord(CatalogSelection(CatalogKind.PROJECTS, shift.projectId)) }) { Text("Abrir servicio") }
+                        if (shift.projectId != 0L) TextButton(onClick = { onOpenRecord(CatalogSelection(CatalogKind.PROJECTS, shift.projectId)) }) { Text("Abrir servicio") }
                         TextButton(enabled = !saving, onClick = { editingShift = shift; showEditor = true }) { Text("Editar") }
                         TextButton(enabled = !saving, onClick = { vm.save({ deleteShift(shift.id) }) {} }) { Text("Eliminar turno") }
                     }
@@ -337,13 +337,17 @@ private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMod
     }, dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancelar") } })
 }
 
-private fun findShiftConflicts(candidate: HomeShift, existing: List<HomeShift>): List<HomeShift> = existing.filter { other ->
+internal fun findShiftConflicts(candidate: HomeShift, existing: List<HomeShift>): List<HomeShift> = existing.filter { other ->
     if ((other.id == candidate.id && candidate.id != 0L) || other.workerKind != candidate.workerKind || other.workerId != candidate.workerId) return@filter false
-    val first = maxOf(candidate.startDate, other.startDate)
-    val last = minOf(candidate.endDate, other.endDate)
+    val candidateStart = runCatching { LocalDate.parse(candidate.startDate) }.getOrNull() ?: return@filter false
+    val candidateEnd = runCatching { LocalDate.parse(candidate.endDate) }.getOrNull() ?: return@filter false
+    val otherStart = runCatching { LocalDate.parse(other.startDate) }.getOrNull() ?: return@filter false
+    val otherEnd = runCatching { LocalDate.parse(other.endDate) }.getOrNull() ?: return@filter false
+    val first = maxOf(candidateStart, otherStart.minusDays(1))
+    val last = minOf(candidateEnd, otherEnd.plusDays(1))
     if (first > last) return@filter false
-    var day = (runCatching { LocalDate.parse(first) }.getOrNull() ?: return@filter false).minusDays(1)
-    val end = (runCatching { LocalDate.parse(last) }.getOrNull() ?: return@filter false).plusDays(1)
+    var day = first
+    val end = last
     var overlap = false
     while (!day.isAfter(end) && !overlap) {
         if (candidate.occursOn(day)) {

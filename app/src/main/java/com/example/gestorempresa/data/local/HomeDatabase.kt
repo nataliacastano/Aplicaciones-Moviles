@@ -25,7 +25,12 @@ data class HomeMovement(
     @ColumnInfo(defaultValue = "'OPERACION'") val periodType: String = "OPERACION",
     val periodStart: String? = null,
     val periodEnd: String? = null,
-    @ColumnInfo(defaultValue = "''") val notes: String = ""
+    @ColumnInfo(defaultValue = "''") val notes: String = "",
+    @ColumnInfo(defaultValue = "'SIN_INDICAR'") val paymentStatus: String = "SIN_INDICAR",
+    val supplierId: Long? = null,
+    val subcontractorId: Long? = null,
+    val materialUseId: Long? = null,
+    val workHoursId: Long? = null
 )
 
 @Entity(tableName = "home_project_budgets")
@@ -91,6 +96,20 @@ interface HomeDao {
     }
     @Insert suspend fun insertProject(value: UnidadTrabajoEntity): Long
     suspend fun addProject(value: UnidadTrabajoEntity): Long = insertProject(value.withCloudId())
+    @Transaction suspend fun addProjectWithBudget(value: UnidadTrabajoEntity, amount: Long?): Long {
+        val id = addProject(value)
+        if (amount != null) saveProjectBudget(HomeProjectBudget(id, amount))
+        return id
+    }
+    @Transaction suspend fun updateProjectWithBudget(base: UnidadTrabajoEntity, edited: UnidadTrabajoEntity,
+        oldBudget: HomeProjectBudget?, newBudget: HomeProjectBudget?, overwrite: Boolean = false) {
+        if (!overwrite && oldBudget != newBudget && projectBudgetOnce(base.id) != oldBudget)
+            throw ConcurrentRecordEditException(listOf("presupuesto"))
+        updateProjectFromEdit(base, edited, overwrite)
+        if (oldBudget != newBudget) {
+            if (newBudget == null) deleteProjectBudget(base.id) else saveProjectBudget(newBudget)
+        }
+    }
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedProject(value: UnidadTrabajoEntity)
     @Query("DELETE FROM unidades_trabajo WHERE id = :id") suspend fun removeSyncedProject(id: Long)
     @Update suspend fun updateProject(value: UnidadTrabajoEntity)
@@ -259,6 +278,14 @@ interface HomeDao {
     @Query("DELETE FROM home_tasks WHERE id = :id") suspend fun removeSyncedTask(id: Long)
     @Insert suspend fun insertShift(value: HomeShift): Long
     suspend fun addShift(value: HomeShift): Long = insertShift(value.withCloudId())
+    @Transaction suspend fun saveShiftBatch(values: List<HomeShift>) {
+        require(values.isNotEmpty())
+        val existing = shifts().first()
+        require(values.none { com.example.gestorempresa.ui.home.findShiftConflicts(it, existing).isNotEmpty() }) {
+            "Hay horarios que se solapan. Revisa las asignaciones antes de guardar."
+        }
+        values.forEach { addShift(it) }
+    }
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedShift(value: HomeShift)
     @Update suspend fun updateShift(value: HomeShift)
     @Query("SELECT * FROM home_shifts WHERE id = :id") suspend fun shiftOnce(id: Long): HomeShift?
@@ -524,7 +551,7 @@ private suspend inline fun <reified T> HomeDao.queueLocalDeletion(kind: String, 
     @Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
     RegistroHorasEntity::class, HomeMovement::class, SubcontratadoEntity::class, ProveedorEntity::class,
     MaterialEntity::class, HomeWorkerMeta::class, HomeAssignment::class, HomeObligation::class,
-    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 14, exportSchema = true,
+    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 16, exportSchema = true,
     // 3 → 4 solo crea las tablas de adjuntos y de consumo de materiales (funciones avanzadas).
     // 5 → 6 crea la tabla de ubicaciones de las zonas laborales.
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 5, to = 6)])
@@ -544,7 +571,7 @@ abstract class HomeDatabase : RoomDatabase() {
                 }
                 Room.databaseBuilder(context.applicationContext, HomeDatabase::class.java,
                     databaseName).addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
-                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14).build()
+                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14, HOME_MIGRATION_14_15, HOME_MIGRATION_15_16).build()
             }
         }
     }
@@ -617,5 +644,20 @@ private val HOME_MIGRATION_12_13 = object : Migration(12, 13) {
 private val HOME_MIGRATION_13_14 = object : Migration(13, 14) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS home_sync_deletions (documentId TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, identity TEXT NOT NULL, payload TEXT NOT NULL, hash TEXT NOT NULL, createdAtMillis INTEGER NOT NULL)")
+    }
+}
+
+private val HOME_MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN paymentStatus TEXT NOT NULL DEFAULT 'SIN_INDICAR'")
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN supplierId INTEGER")
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN subcontractorId INTEGER")
+    }
+}
+
+private val HOME_MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN materialUseId INTEGER")
+        db.execSQL("ALTER TABLE movimientos ADD COLUMN workHoursId INTEGER")
     }
 }

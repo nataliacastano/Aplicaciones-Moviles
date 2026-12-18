@@ -37,6 +37,9 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
     val saving by workspace.saving.collectAsState()
     suspend fun HomeDao.setPhoto(path: String?) =
         if (workerKind == "EMPLEADO") setEmployeePhoto(workerId, path) else setSubcontractorPhoto(workerId, path)
+    var viewingPhoto by rememberSaveable(photoPath) { mutableStateOf(false) }
+    var adjustingExisting by rememberSaveable(photoPath) { mutableStateOf(false) }
+    var removeConfirmed by remember { mutableStateOf(false) }
     val flow = rememberImageCaptureFlow(storage, title = "Fotografía", circleGuide = true,
         onConfirmed = { cropped ->
             // Se copia antes de devolver el control: el archivo recortado es temporal.
@@ -46,12 +49,27 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
                 // Se conserva la copia anterior al sustituir la foto.
             }) {}
         },
-        onRemove = photoPath?.let { { workspace.save({ setPhoto(null); storage.delete(photoPath) }) {} } })
+        onRemove = photoPath?.let { { removeConfirmed = true } })
+    if (removeConfirmed) androidx.compose.material3.AlertDialog(onDismissRequest = { removeConfirmed = false }, title = { Text("Quitar fotografía") },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { workspace.save({ setPhoto(null) }) { removeConfirmed = false } }) { Text("Quitar") } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { removeConfirmed = false }) { Text("Cancelar") } })
+    if (adjustingExisting && photoPath != null) PhotoAdjustmentScreen(java.io.File(photoPath + ".source").takeIf { it.isFile }?.path ?: photoPath, savedPath = photoPath, title = "Editar fotografía guardada", onCancel = { adjustingExisting = false }, onConfirm = { cropped ->
+        val stored = storage.importCameraPhoto(cropped, "foto_${workerKind.lowercase()}_$workerId")
+        workspace.save({ try { setPhoto(stored.path) } catch (e: Exception) { storage.delete(stored.path); throw e } }) { adjustingExisting = false }
+    })
+    if (viewingPhoto && photoPath != null) androidx.compose.ui.window.Dialog(onDismissRequest = { viewingPhoto = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(12.dp)) {
+                TextButton(onClick = { viewingPhoto = false }) { Text("Cerrar") }
+                LocalImage(photoPath, "Fotografía completa", Modifier.weight(1f).fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.Fit, maxSide = 2048)
+            }
+        }
+    }
     val availability = photoPath?.let { attachmentAvailability(it, storage.folder) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Box(Modifier.size(96.dp).clip(CircleShape), contentAlignment = Alignment.Center) {
             LocalImage(photoPath.takeIf { availability == AttachmentAvailability.LOCAL }, "Foto", Modifier.fillMaxSize(), maxSide = 384,
-                onClick = if (saving || flow.busy) null else flow.start,
+                onClick = if (availability == AttachmentAvailability.LOCAL) ({ viewingPhoto = true }) else null,
                 placeholder = { PersonPlaceholder(initials) })
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -59,6 +77,7 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
                 Text(if (flow.busy) "Preparando…" else if (photoPath == null) "📷 Añadir foto" else "📷 Cambiar foto")
             }
             if (availability != null && availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability), style = MaterialTheme.typography.bodySmall)
+            if (photoPath != null && availability == AttachmentAvailability.LOCAL) androidx.compose.material3.TextButton(onClick = { adjustingExisting = true }) { Text("Editar encuadre") }
             Text("Cámara o galería, con ajuste del encuadre.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -86,6 +105,7 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
     val saving by workspace.saving.collectAsState()
     var captureAsCover by rememberSaveable(ownerKind, ownerId) { mutableStateOf(false) }
     var editingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
+    var adjustingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
     var deletingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
     val context = LocalContext.current
     var replacingPhotoId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -125,6 +145,7 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
                             if (availability != AttachmentAvailability.LOCAL) TextButton(enabled = !saving, onClick = {
                                 replacingPhotoId = photo.id; imagePicker.launch(arrayOf("image/*"))
                             }) { Text("Seleccionar copia") }
+                            if (availability == AttachmentAvailability.LOCAL) TextButton(enabled = !saving, onClick = { adjustingPhoto = photo }) { Text("Editar encuadre") }
                             TextButton(enabled = !saving, onClick = { editingPhoto = photo }) { Text("Detalles") }
                             TextButton(enabled = !saving, onClick = { deletingPhoto = photo }) { Text("Eliminar") }
                         }
@@ -143,23 +164,31 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
             }
         }
     }
-    selectedImage?.let { uri ->
+    adjustingPhoto?.let { photo ->
+        PhotoAdjustmentScreen(java.io.File(photo.path + ".source").takeIf { it.isFile }?.path ?: photo.path, savedPath = photo.path, title = "Editar fotografía guardada", circleGuide = false, onCancel = { adjustingPhoto = null }, onConfirm = { cropped ->
+            val stored = storage.importCameraPhoto(cropped, "foto_${ownerKind.lowercase()}_$ownerId")
+            workspace.save({
+                try { updateAttachmentFile(photo.id, stored.path, stored.mimeType, photo.name) }
+                catch (e: Exception) { storage.delete(stored.path); throw e }
+            }) { adjustingPhoto = null }
+        })
+    }
+    var replacementPath by rememberSaveable { mutableStateOf<String?>(null) }
+    val adjustmentStore = remember(context) { PhotoAdjustmentStore(context) }
+    LaunchedEffect(selectedImage) {
+        val uri = selectedImage ?: return@LaunchedEffect
+        try { replacementPath = adjustmentStore.prepare(PhotoSource.Gallery(Uri.parse(uri))).path }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { android.widget.Toast.makeText(context, "No se pudo abrir la fotografía", android.widget.Toast.LENGTH_LONG).show(); replacingPhotoId = null }
+        finally { runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }; selectedImage = null }
+    }
+    replacementPath?.let { path ->
         val target = photos.firstOrNull { it.id == replacingPhotoId }
-        fun dismissCopy() {
-            runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            selectedImage = null; replacingPhotoId = null
-        }
-        AlertDialog(onDismissRequest = { if (!saving) dismissCopy() }, title = { Text("Confirmar copia de fotografía") },
-            text = { Text(if (target == null) "La fotografía ya no está en esta ficha." else
-                "La imagen seleccionada se asociará a «" + target.name + "». Se conservará cualquier copia anterior.") },
-            confirmButton = { Button(enabled = !saving && target != null, onClick = {
-                if (target != null) workspace.save({
-                    val stored = storage.importImageCopy(Uri.parse(uri))
-                    try { updateAttachmentFile(target.id, stored.path, stored.mimeType, target.name) }
-                    catch (e: Exception) { storage.delete(stored.path); throw e }
-                }) { dismissCopy() }
-            }) { Text("Confirmar") } },
-            dismissButton = { TextButton(enabled = !saving, onClick = { dismissCopy() }) { Text("Cancelar") } })
+        fun close() { adjustmentStore.discard(path); replacementPath = null; replacingPhotoId = null }
+        if (target == null) LaunchedEffect(path) { close() } else PhotoAdjustmentScreen(path, title = "Ajustar copia", circleGuide = false, onCancel = { close() }, onConfirm = { cropped ->
+            val stored = storage.importCameraPhoto(cropped, "foto_" + ownerKind.lowercase() + "_" + ownerId)
+            workspace.save({ try { updateAttachmentFile(target.id, stored.path, stored.mimeType, target.name) } catch (e: Exception) { storage.delete(stored.path); throw e } }) { close() }
+        })
     }
     editingPhoto?.let { photo ->
         var name by remember(photo.id) { mutableStateOf(photo.name) }

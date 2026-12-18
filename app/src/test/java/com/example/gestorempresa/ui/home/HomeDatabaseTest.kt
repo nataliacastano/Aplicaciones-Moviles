@@ -18,6 +18,70 @@ import org.json.JSONObject
 @Config(sdk = [28])
 @SQLiteMode(SQLiteMode.Mode.LEGACY)
 class HomeDatabaseTest {
+    @Test fun migratesFifteenToSixteenPreservingMovements() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "home_empresa_900127.db"
+        val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/15.json")!!
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        context.getDatabasePath(name).parentFile?.mkdirs()
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) {
+                val table = tables.getJSONObject(i)
+                db.execSQL(table.getString("createSql").replace("$" + "{TABLE_NAME}", table.getString("tableName")))
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date) VALUES (10,20,'Pintura',15000,0,'2026-12-01')")
+            db.version = 15
+        }
+        val movement = HomeDatabase.forCompany(context, 900127L).homeDao().movements().first().single()
+        assertEquals(15000L, movement.amountCents)
+        assertEquals("Pintura", movement.concept)
+        assertNull(movement.materialUseId)
+        assertNull(movement.workHoursId)
+    }
+
+    @Test fun migratesFourteenToFifteenPreservingMovements() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/14.json")!!
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        val name = "home_empresa_900126.db"
+        context.getDatabasePath(name).parentFile?.mkdirs()
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) {
+                val table = tables.getJSONObject(i)
+                db.execSQL(table.getString("createSql").replace("\${TABLE_NAME}", table.getString("tableName")))
+            }
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date,category,periodType,notes) VALUES (10,20,'Gasto anterior',60000,0,'2026-12-01','MATERIALES','OPERACION','original')")
+            db.version = 14
+        }
+        val dao = HomeDatabase.forCompany(context, 900126L).homeDao()
+        val movement = dao.movements().first().single()
+        assertEquals(60000L, movement.amountCents)
+        assertEquals("original", movement.notes)
+        assertEquals("SIN_INDICAR", movement.paymentStatus)
+        assertNull(movement.supplierId)
+        assertNull(movement.subcontractorId)
+    }
+    @Test fun projectBudgetAndClientPersistAndEditTogether() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = HomeDatabase.forCompany(context, 900125L).homeDao()
+        val draft = UnidadTrabajoEntity(titulo = "Servicio de prueba", tipo = "SERVICIO",
+            clienteNombre = "Cliente inicial", direccionUbicacion = "Murcia", fechaInicio = "2026-12-01")
+        val id = dao.addProjectWithBudget(draft, 1_000_000)
+        val original = dao.projectOnce(id)!!
+        val budget = dao.projectBudgetOnce(id)!!
+        assertEquals(1_000_000L, budget.amountCents)
+        dao.updateProjectWithBudget(original, original.copy(clienteNombre = "Cliente editado"),
+            budget, budget.copy(amountCents = 1_200_050))
+        assertEquals("Cliente editado", dao.projectOnce(id)!!.clienteNombre)
+        assertEquals(1_200_050L, dao.projectBudgetOnce(id)!!.amountCents)
+        assertTrue(dao.movements().first().isEmpty())
+    }
     @Test fun migratesSchemaThirteenToFourteenWithoutLosingExistingBusinessRecords() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val companyId = 900024L

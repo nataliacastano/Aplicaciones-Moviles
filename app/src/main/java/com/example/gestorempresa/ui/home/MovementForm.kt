@@ -45,6 +45,7 @@ import com.example.gestorempresa.data.media.AttachmentStorage
 import com.example.gestorempresa.data.media.PdfCheck
 import com.example.gestorempresa.data.media.checkDocument
 import com.example.gestorempresa.ui.advanced.forms.DateField
+import com.example.gestorempresa.ui.advanced.documents.DocumentScanDialog
 import com.example.gestorempresa.ui.advanced.media.PhotoSource
 import com.example.gestorempresa.ui.advanced.media.rememberPhotoPicker
 import com.example.gestorempresa.ui.theme.LocalTemaOscuro
@@ -146,7 +147,7 @@ private fun displayName(context: Context, uri: Uri, fallback: String): String = 
 }.getOrNull()?.substringBeforeLast('.')?.takeIf(String::isNotBlank) ?: fallback
 
 private fun releaseReceipts(context: Context, receipts: List<PendingReceipt>, deleteCameraFiles: Boolean) = receipts.forEach { item ->
-    if (item.source == "CAMARA") { if (deleteCameraFiles) File(item.value).delete() }
+    if (item.source == "GENERADO" || item.source == "CAMARA") { if (deleteCameraFiles) File(item.value).delete() }
     else runCatching { context.contentResolver.releasePersistableUriPermission(Uri.parse(item.value), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
 }
 
@@ -179,6 +180,12 @@ fun MovementFormScreen(
     val movementEditBase = remember(formKey) { editing }
 
     var income by rememberSaveable(formKey) { mutableStateOf(editing?.income ?: initialIncome ?: false) }
+    var paymentStatus by rememberSaveable(formKey) { mutableStateOf(editing?.paymentStatus ?: "SIN_INDICAR") }
+    var materialUseId by rememberSaveable(formKey) { mutableStateOf(editing?.materialUseId) }
+    var workHoursId by rememberSaveable(formKey) { mutableStateOf(editing?.workHoursId) }
+    var choosingCostLink by remember { mutableStateOf(false) }
+    var supplierId by rememberSaveable(formKey) { mutableStateOf(editing?.supplierId) }
+    var subcontractorId by rememberSaveable(formKey) { mutableStateOf(editing?.subcontractorId) }
     var amount by rememberSaveable(formKey) { mutableStateOf(editing?.amountCents?.let { BigDecimal.valueOf(it).movePointLeft(2).toPlainString().replace('.', ',') }.orEmpty()) }
     var concept by rememberSaveable(formKey) { mutableStateOf(editing?.concept.orEmpty()) }
     var date by rememberSaveable(formKey) { mutableStateOf(editing?.periodStart ?: editing?.date ?: LocalDate.now().toString()) }
@@ -195,6 +202,9 @@ fun MovementFormScreen(
     var attempted by rememberSaveable(formKey) { mutableStateOf(false) }
     var formError by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var choosingReceipt by remember { mutableStateOf(false) }
+    var scanningReceipt by rememberSaveable(formKey) { mutableStateOf(false) }
+    var receiptSource by rememberSaveable(formKey) { mutableStateOf("CAMARA") }
+    var receiptPreview by rememberSaveable(formKey) { mutableStateOf<String?>(null) }
     var choosingProject by remember { mutableStateOf(false) }
     var choosingCategory by remember { mutableStateOf(false) }
     val pending = pendingRaw.map(PendingReceipt::from)
@@ -277,7 +287,11 @@ fun MovementFormScreen(
         val movement = HomeMovement(id = editing?.id ?: 0, projectId = project, concept = concept.trim(), amountCents = cents!!,
             income = income, date = if (withPeriod) range.second else date, category = selectedCategory!!.id,
             periodType = if (withPeriod) periodType else "OPERACION", periodStart = if (withPeriod) range.first else null,
-            periodEnd = if (withPeriod) range.second else null, notes = notes.trim())
+            periodEnd = if (withPeriod) range.second else null, notes = notes.trim(),
+            paymentStatus = if (income) "SIN_INDICAR" else paymentStatus,
+            supplierId = if (income) null else supplierId, subcontractorId = if (income) null else subcontractorId,
+            materialUseId = materialUseId?.takeIf { !income && selectedCategory.id == "MATERIALES" && state.materialUses.any { u -> u.id == it && u.unidadTrabajoId == project && kotlin.math.round(u.cantidad * u.precioUnitarioAplicado * 100).toLong() == cents } },
+            workHoursId = workHoursId?.takeIf { !income && selectedCategory.id == "PERSONAL" && state.hours.any { u -> u.id == it && u.unidadTrabajoId == project && kotlin.math.round(u.horasTrabajadas * u.costeHoraAplicado * 100).toLong() == cents } })
         // Entrar a editar y guardar sin cambios no es un error: simplemente se vuelve.
         if (editing != null && movement == editing && pending.isEmpty() && removedReceiptIds.isEmpty()) {
             Toast.makeText(context, "No había cambios que guardar", Toast.LENGTH_SHORT).show()
@@ -291,7 +305,8 @@ fun MovementFormScreen(
             try {
                 toImport.forEach { item ->
                     val path = try {
-                        if (item.source == "CAMARA") storage.saveGenerated("justificante_movimiento", "jpg") { out ->
+                        if (item.source == "GENERADO") storage.importPendingFile(item.value, "justificante_movimiento", "application/pdf").path
+                        else if (item.source == "CAMARA") storage.saveGenerated("justificante_movimiento", "jpg") { out ->
                             File(item.value).inputStream().use { it.copyTo(out) }
                         } else storage.importUri(Uri.parse(item.value), "justificante_movimiento").path
                     } catch (e: CancellationException) { throw e } catch (_: Exception) {
@@ -359,6 +374,22 @@ fun MovementFormScreen(
             // 6. Categoría
             SelectorField(label = "Categoría *", value = selectedCategory?.display ?: "Elegir categoría", enabled = !saving,
                 error = if (attempted) categoryError else null) { choosingCategory = true }
+            if (!income) {
+                ChoiceField("Estado del gasto", when (paymentStatus) { "PAGADO" -> "Pagado"; "PENDIENTE" -> "Pendiente"; else -> "Sin indicar" },
+                    listOf("Sin indicar", "Pagado", "Pendiente"), !saving) {
+                    paymentStatus = when (it) { "Pagado" -> "PAGADO"; "Pendiente" -> "PENDIENTE"; else -> "SIN_INDICAR" }
+                }
+                ChoiceField("Proveedor (opcional)", state.suppliers.firstOrNull { it.id == supplierId }?.nombreEmpresa ?: "Sin proveedor",
+                    listOf("Sin proveedor") + state.suppliers.map { it.nombreEmpresa }, !saving) { name ->
+                    supplierId = state.suppliers.firstOrNull { it.nombreEmpresa == name }?.id
+                    if (supplierId != null) subcontractorId = null
+                }
+                ChoiceField("Subcontratista (opcional)", state.subcontractors.firstOrNull { it.id == subcontractorId }?.nombreComercial ?: "Sin subcontratista",
+                    listOf("Sin subcontratista") + state.subcontractors.map { it.nombreComercial }, !saving) { name ->
+                    subcontractorId = state.subcontractors.firstOrNull { it.nombreComercial == name }?.id
+                    if (subcontractorId != null) supplierId = null
+                }
+            }
 
             // Opciones menos habituales, plegadas para no recargar el formulario.
             TextButton(onClick = { showMore = !showMore }) {
@@ -387,9 +418,16 @@ fun MovementFormScreen(
                 ReceiptRow(name = file.name, kind = if (file.type == "FOTO" || file.mimeType.startsWith("image/")) "Foto" else "PDF / documento",
                     enabled = !saving, onOpen = { onOpenAttachment(file) }, onRemove = { removedReceiptIds = removedReceiptIds + file.id })
             }
+            if (!income && projectId != null && selectedCategory?.id in setOf("MATERIALES", "PERSONAL")) {
+                val linked = if (selectedCategory?.id == "MATERIALES") materialUseId else workHoursId
+                OutlinedButton(onClick = { choosingCostLink = true }, enabled = !saving) {
+                    Text(if (linked == null) "Vincular coste existente (opcional)" else "Coste vinculado · cambiar")
+                }
+                if (linked != null) TextButton(onClick = { materialUseId = null; workHoursId = null }) { Text("Quitar vínculo") }
+            }
             pending.forEach { item ->
                 ReceiptRow(name = item.name, kind = if (item.isImage) "Foto · pendiente de guardar" else "PDF · pendiente de guardar",
-                    enabled = !saving, onOpen = null, onRemove = {
+                    enabled = !saving, onOpen = if (item.source == "URI" && !item.isImage) { { receiptPreview = item.value } } else null, onRemove = {
                         releaseReceipts(context, listOf(item), deleteCameraFiles = true)
                         pendingRaw = pendingRaw.filterNot { it[1] == item.value }
                     })
@@ -415,15 +453,42 @@ fun MovementFormScreen(
         }
     }
 
+    if (choosingCostLink) {
+        val material = selectedCategory?.id == "MATERIALES"
+        val candidates = if (material) state.materialUses.filter { it.unidadTrabajoId == projectId && it.id > 0 &&
+            kotlin.math.round(it.cantidad * it.precioUnitarioAplicado * 100).toLong() == cents &&
+            state.movements.none { m -> m.id != editing?.id && m.materialUseId == it.id } }
+            .map { it.id to (it.fecha + " · " + it.cantidad + " × " + it.precioUnitarioAplicado + " €") }
+        else state.hours.filter { it.unidadTrabajoId == projectId && it.id > 0 &&
+            kotlin.math.round(it.horasTrabajadas * it.costeHoraAplicado * 100).toLong() == cents &&
+            state.movements.none { m -> m.id != editing?.id && m.workHoursId == it.id } }
+            .map { it.id to (it.fecha + " · " + it.horasTrabajadas + " h · " + it.costeHoraAplicado + " €/h") }
+        AlertDialog(onDismissRequest = { choosingCostLink = false }, title = { Text("Vincular coste existente") },
+            text = { Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                Text("Selecciona solo si representa la misma operación. Deben coincidir proyecto e importe.")
+                if (candidates.isEmpty()) Text("No hay costes disponibles que coincidan.")
+                candidates.forEach { (id, label) -> TextButton(onClick = {
+                    if (material) { materialUseId = id; workHoursId = null } else { workHoursId = id; materialUseId = null }
+                    choosingCostLink = false
+                }) { Text(label) } }
+            } }, confirmButton = { TextButton(onClick = { choosingCostLink = false }) { Text("Cerrar") } })
+    }
+
+    receiptPreview?.let { uri -> com.example.gestorempresa.ui.advanced.documents.DocumentUriPreview(uri, storage) { receiptPreview = null } }
+    if (scanningReceipt) DocumentScanDialog("MOVIMIENTO", editing?.id ?: 0L, storage, vm,
+        onDocumentCaptured = { doc ->
+            pendingRaw = pendingRaw + listOf(PendingReceipt("GENERADO", doc.path, doc.name, "application/pdf").toList())
+            formError = null
+        }, initialGallery = receiptSource == "GALERIA", initialCamera = receiptSource == "CAMARA", onDismiss = { scanningReceipt = false })
+
     if (choosingReceipt) {
         val cameraAvailable = remember(context) { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
         AlertDialog(onDismissRequest = { choosingReceipt = false }, title = { Text("Adjuntar justificante") }, text = {
             Column {
-                if (cameraAvailable) OptionRow("📷", "Hacer foto") { choosingReceipt = false; photoPicker.takePhoto() }
-                OptionRow("🖼️", "Seleccionar de la galería") { choosingReceipt = false; photoPicker.pickFromGallery() }
+                if (cameraAvailable) OptionRow("📷", "Escanear con cámara") { choosingReceipt = false; receiptSource = "CAMARA"; scanningReceipt = true }
+                OptionRow("🖼️", "Seleccionar fotografías de la galería") { choosingReceipt = false; receiptSource = "GALERIA"; scanningReceipt = true }
                 OptionRow("📄", "Seleccionar PDF") { choosingReceipt = false; pdfPicker.launch(arrayOf("application/pdf")) }
-                Text("Las fotos se guardan completas, sin recortarlas. Para escanear un documento de varias páginas en un solo PDF, guarda el movimiento y usa «Escanear documento» en su detalle.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+
             }
         }, confirmButton = { TextButton(onClick = { choosingReceipt = false }) { Text("Cancelar") } })
     }

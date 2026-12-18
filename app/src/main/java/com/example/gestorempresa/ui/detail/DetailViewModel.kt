@@ -80,7 +80,7 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
             }
             project.fechaInicio.takeIf(String::isNotBlank)?.let { add(DetailField("Inicio", it)) }
             project.fechaFin?.takeIf(String::isNotBlank)?.let { add(DetailField("Finalización prevista", it)) }
-            budget?.let { add(DetailField("Presupuesto acordado", "${"%.2f".format(it.amountCents / 100.0)} €")) }
+            add(DetailField("Presupuesto acordado", budget?.let { "${"%.2f".format(it.amountCents / 100.0)} €" } ?: "Sin presupuesto"))
         }
         val isProject = project.tipo == "PROYECTO"
         return DetailContent(project.titulo, "${project.tipo} · ${project.estado}", listOf(
@@ -95,15 +95,6 @@ class DetailViewModel(selection: CatalogSelection, state: HomeWorkspaceState) : 
                 .ifEmpty { listOf(DetailField("Movimientos", "No hay ingresos o gastos registrados")) }, collapsedInitially = true),
             DetailSection("Proveedores relacionados", suppliers.map { DetailField(it.nombreEmpresa, it.personaContacto.ifBlank { it.telefono },
                 CatalogSelection(CatalogKind.SUPPLIERS, it.id)) }.ifEmpty { listOf(DetailField("Proveedores", "Sin materiales registrados")) }, collapsedInitially = true),
-            DetailSection("Costes", listOf(DetailField("Personal", "${"%.2f".format(costs.personnel)} €"),
-                DetailField("Materiales", "${"%.2f".format(costs.materials)} €"),
-                DetailField("Otros gastos (sin personal ni materiales)", "${"%.2f".format(costs.otherExpenses)} €"),
-                DetailField("Coste estimado", "${"%.2f".format(costs.total)} €"),
-                DetailField("Ingresos", "${"%.2f".format(costs.income)} €"),
-                DetailField("Gastos registrados", "${"%.2f".format(costs.registeredExpenses)} €"),
-                DetailField("Resultado (ingresos − gastos registrados)", "${"%+.2f".format(costs.result)} €"),
-                DetailField("Margen estimado (ingresos − coste estimado)", "${"%+.2f".format(costs.estimatedMargin)} €"),
-                DetailField("Saldo de movimientos", "${"%.2f".format(movements.sumOf { if (it.income) it.amountCents else -it.amountCents } / 100.0)} €")), collapsedInitially = true)
         ))
     }
 
