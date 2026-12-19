@@ -28,6 +28,26 @@ private fun createSchemaTable(db: android.database.sqlite.SQLiteDatabase, table:
 @Config(sdk = [28])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class HomeDatabaseTest {
+    @Test fun migratesSeventeenToEighteenPreservingExistingRecordsAndEvents() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "home_empresa_900130.db"
+        val schema = javaClass.classLoader!!.getResourceAsStream("com.example.gestorempresa.data.local.HomeDatabase/17.json")!!
+            .bufferedReader().use { JSONObject(it.readText()).getJSONObject("database") }
+        context.getDatabasePath(name).parentFile?.mkdirs()
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { db ->
+            val tables = schema.getJSONArray("entities")
+            for (i in 0 until tables.length()) createSchemaTable(db, tables.getJSONObject(i))
+            val setup = schema.getJSONArray("setupQueries")
+            for (i in 0 until setup.length()) db.execSQL(setup.getString(i))
+            db.execSQL("INSERT INTO movimientos (id,projectId,concept,amountCents,income,date) VALUES (10,20,'Histórico',12345,0,'2026-12-01')")
+            db.version = 17
+        }
+        val dao = HomeDatabase.forCompany(context, 900130L).homeDao()
+        assertEquals(12345L, dao.movements().first().single().amountCents)
+        assertTrue(dao.events().first().isEmpty())
+        dao.saveEvent(HomeEvent(title = "Reunión", date = "2027-01-12"))
+        assertEquals("Reunión", dao.events().first().single().title)
+    }
     @Test fun migratesSixteenToSeventeenWithoutInventingCollections() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "home_empresa_900129.db"

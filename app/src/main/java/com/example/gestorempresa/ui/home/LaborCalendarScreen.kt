@@ -161,7 +161,7 @@ fun LaborCalendarScreen(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, i
 }
 
 @Composable
-private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, existing: HomeShift?, initialWorker: Pair<String, Long>?, initialProject: Long?, onDismiss: () -> Unit) {
+internal fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, existing: HomeShift?, initialWorker: Pair<String, Long>?, initialProject: Long?, onDismiss: () -> Unit) {
     var workerKind by rememberSaveable { mutableStateOf(existing?.workerKind ?: initialWorker?.first ?: "EMPLEADO") }
     var workerId by rememberSaveable { mutableStateOf(existing?.workerId ?: initialWorker?.second) }
     var projectId by rememberSaveable { mutableStateOf(existing?.projectId ?: initialProject) }
@@ -184,7 +184,8 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
     val sameDay = startDate == endDate
     val repeatDays = if (sameDay) emptySet() else selectedDays
     val candidate = if (workerId != null && projectId != null && startDate <= endDate) HomeShift(id = existing?.id ?: 0, workerKind = workerKind, workerId = workerId!!,
-        projectId = projectId!!, startDate = startDate, endDate = endDate, weekdays = repeatDays.sorted().joinToString(","), startTime = startTime, endTime = endTime) else null
+        projectId = projectId!!, startDate = startDate, endDate = endDate, weekdays = repeatDays.sorted().joinToString(","), startTime = startTime, endTime = endTime,
+        templateName = existing?.templateName.orEmpty(), exceptionKind = existing?.exceptionKind.orEmpty()) else null
     val conflicts = candidate?.let { findShiftConflicts(it, state.shifts) }.orEmpty()
     val timeRangeError = when {
         parseTime(startTime) == null || parseTime(endTime) == null -> "Indica horas válidas en formato HH:mm."
@@ -241,13 +242,13 @@ private fun ShiftEditorDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewMo
                     timeRangeError != null -> timeRangeError
                     else -> null
                 }
-                if (error == null && candidate != null) vm.save({ if (existing == null) addShift(candidate) else updateShift(candidate) }, onDismiss)
+                if (error == null && candidate != null) vm.save({ if (existing == null) addShift(candidate) else updateShiftChecked(existing, candidate) }, onDismiss)
             }) { Text(if (saving) "Guardando…" else if (existing == null) "Guardar turno" else "Guardar cambios") }
         }, dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("Cancelar") } })
 }
 
 @Composable
-private fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, existing: HomeWeeklyTime?, initialWorker: Pair<String, Long>?, initialProject: Long?, onDismiss: () -> Unit) {
+internal fun WeeklyTimeDialog(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, existing: HomeWeeklyTime?, initialWorker: Pair<String, Long>?, initialProject: Long?, onDismiss: () -> Unit) {
     var scheduleKind by rememberSaveable { mutableStateOf(existing?.scheduleKind ?: if (initialProject != null && initialWorker == null) "APERTURA" else "HABITUAL") }
     var workerKind by rememberSaveable { mutableStateOf(existing?.workerKind?.takeIf { it.isNotBlank() } ?: initialWorker?.first ?: "EMPLEADO") }
     var workerId by rememberSaveable { mutableStateOf(existing?.workerId?.takeIf { it > 0 } ?: initialWorker?.second) }

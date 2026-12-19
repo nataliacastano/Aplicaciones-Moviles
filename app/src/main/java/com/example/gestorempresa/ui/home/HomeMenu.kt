@@ -7,6 +7,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.LocationOn
@@ -36,7 +37,7 @@ fun homeMenuOptions(avisos: Int = 0, avisosUrgentes: Boolean = false): List<Opci
     OpcionMenu(CatalogKind.SUPPLIERS.name, CatalogKind.SUPPLIERS.title, Icons.Outlined.ShoppingCart),
     OpcionMenu(CatalogKind.MATERIALS.name, CatalogKind.MATERIALS.title, Icons.AutoMirrored.Outlined.List),
     // Economía y actividad diaria
-    OpcionMenu("web-registration", "Registro rápido web", Icons.Outlined.Email),
+    OpcionMenu("web-registration", "Registro rápido web", Icons.Outlined.Computer),
     OpcionMenu("movements", "Movimientos", ReceiptIcon, separadorAntes = true),
     // Seguimiento y comunicación
     OpcionMenu("obligations", "Avisos", Icons.Outlined.Notifications, contador = avisos, urgente = avisosUrgentes, separadorAntes = true),

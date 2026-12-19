@@ -97,6 +97,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var materialUsageReturnProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var materialUsageAutoSelectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var showWorkerSchedule by rememberSaveable { mutableStateOf(false) }
+    var editingEventId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var scheduleWorkerKind by rememberSaveable(companyId) { mutableStateOf<String?>(null) }
     var scheduleWorkerId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
     var scheduleProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
@@ -124,6 +125,19 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     val saving by workspace.saving.collectAsStateWithLifecycle()
     val saveError by workspace.saveError.collectAsStateWithLifecycle()
     fun navigate(route: String) {
+        if (route == "event-new") {
+            editingEventId = null
+            navigate("event-form")
+            return
+        }
+        if (route == "new-income" || route == "new-expense") {
+            editingMovementId = null
+            movementInitialProjectId = null
+            movementInitialIncome = route == "new-income"
+            movementReturnDetail = null
+            navigate("movement")
+            return
+        }
         if (route == "web-registration") {
             quickRegistrationSourceKind = null
             navigate("quick-registration")
@@ -414,7 +428,16 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onOpenAddress = { address -> openInMapsApp(context, address.latitude, address.longitude, address.label, address.address) },
                                 header = { AdvancedDetailHeader(detail, state, workspace, storage, templates, onOpenAttachment = { viewingAttachmentId = it.id }) },
                                 primaryActions = {
-                                    if (detail.kind == CatalogKind.EMPLOYEES || detail.kind == CatalogKind.SUPPLIERS) {
+                                    if (detail.kind == CatalogKind.EMPLOYEES || detail.kind == CatalogKind.SUBCONTRACTORS) {
+                                        val workerKind = if (detail.kind == CatalogKind.EMPLOYEES) "EMPLEADO" else "SUBCONTRATADO"
+                                        fun prepareSchedule() {
+                                            scheduleReturnDetail = detail; scheduleWorkerKind = workerKind; scheduleWorkerId = detail.id; scheduleProjectId = null
+                                        }
+                                        WorkerScheduleCard(state, workspace, workerKind, detail.id,
+                                            onAssign = { prepareSchedule(); showWorkerSchedule = true },
+                                            onCalendar = { prepareSchedule(); navigate("worker-schedule-calendar") })
+                                    }
+                                    if (detail.kind == CatalogKind.SUPPLIERS) {
                                         var more by rememberSaveable { mutableStateOf(false) }
                                         Box {
                                             OutlinedButton(onClick = { more = true }) { Text("Otras funciones") }
@@ -512,7 +535,9 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onOpenProject = { selectedDetail = CatalogSelection(CatalogKind.PROJECTS, it) },
                                 onPickLocation = { pickingLocationId = it })
                             destination == "stats" -> StatsScreen(state)
-                            destination == "calendar" -> CalendarScreen(state, warnDays, onOpen = { selectedDetail = it }, onNotifyNow = onNotifyNow, templates = templates, includeExpiries = notifyExpiries, includeTasks = notifyTasks)
+                            destination == "calendar" -> CalendarScreen(state, warnDays, onOpen = { selectedDetail = it }, onNotifyNow = onNotifyNow, templates = templates, includeExpiries = notifyExpiries, includeTasks = notifyTasks,
+                                onAddEvent = { navigate("event-new") }, onOpenEvent = { editingEventId = it; navigate("event-form") })
+                            destination == "event-form" -> EventEditor(state, workspace, editingEventId, onBack = { editingEventId = null; goBack() })
                             destination == "worker-schedule-calendar" -> LaborCalendarScreen(state, workspace, initialWorker = scheduleWorkerKind?.let { k -> scheduleWorkerId?.let { k to it } }, openInitialEditor = false, onBack = { goBack() })
                             destination == "labor-calendar" -> LaborCalendarScreen(state, workspace,
                                 initialWorker = scheduleWorkerKind?.let { kind -> scheduleWorkerId?.let { id -> kind to id } },
@@ -524,7 +549,12 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                             destination == "project-finance" && projectSectionProjectId != null -> Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
                                 TextButton(onClick = { goBack() }) { Text("Volver a la ficha") }
                                 if (BuildConfig.QUICK_REGISTRATION_ENABLED || BuildConfig.DEBUG) TextButton(onClick = { openQuickRegistration() }) { Text("Abrir Registro rápido web") }
-                                com.example.gestorempresa.ui.advanced.ProjectFinanceCard(projectSectionProjectId!!, state, workspace) { projectId, income ->
+                                com.example.gestorempresa.ui.advanced.ProjectFinanceCard(projectSectionProjectId!!, state, workspace, onHistory = { kind, group ->
+                                    filtersBeforeProject = workspace.movementFilters.value
+                                    workspace.movementFilters.value = MovementFilterState(kind = kind ?: "Todos", projectId = projectSectionProjectId, costGroup = group)
+                                    movementsReturnDetail = projectSectionReturnDetail
+                                    navigate("movements")
+                                }) { projectId, income ->
                                     movementInitialProjectId = projectId
                                     movementInitialIncome = income
                                     movementReturnDetail = projectSectionReturnDetail
@@ -678,7 +708,8 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                 onOpenIncome = { workspace.movementFilters.value = MovementFilterState(kind = "Ingresos"); navigate("movements") },
                                 onOpenExpenses = { workspace.movementFilters.value = MovementFilterState(kind = "Gastos"); navigate("movements") },
                                 onOpenPending = { workspace.movementFilters.value = MovementFilterState(kind = "Ingresos", collection = "Pendientes"); navigate("movements") },
-                                onOpenEvent = { event -> event.target?.let { selectedDetail = it } ?: navigate("calendar") },
+                                onOpenEvent = { event -> if (event.eventId != null) { editingEventId = event.eventId; navigate("event-form") }
+                                    else event.target?.let { selectedDetail = it } ?: navigate("calendar") },
                                 onAlertClick = { alert -> openAlert(alert) })
                         }
                     }

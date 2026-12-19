@@ -193,7 +193,7 @@ fun HomeEntryForm(kind: String, vm: HomeWorkspaceViewModel, state: HomeWorkspace
                                 createdAt = LocalDate.now().toString(), expiresAt = doc.expiresAt))
                         }
                         pendingScans.forEach { doc ->
-                            val stored = requireNotNull(storage).importPendingFile(doc.path, "empleado", "application/pdf")
+                            val stored = requireNotNull(storage).importPendingFile(doc.path, "empleado", "application/pdf", doc.name)
                             copiedPaths += stored.path
                             add(HomeAttachment(ownerKind = "EMPLEADO", ownerId = 0, type = "DOCUMENTO", category = doc.category,
                                 name = doc.name, description = doc.description, path = stored.path, mimeType = "application/pdf",

@@ -62,7 +62,7 @@ fun BalanceCard(
             TextButton(onClick = onGastos) { Text("Gastos") }
             TextButton(onClick = onPendientes) { Text("Cobros pendientes") }
         }
-        TextButton(onClick = onVerMovimientos) { Text("Ver movimientos") }
+        TextButton(onClick = onVerMovimientos) { Text("▤  Historial económico  ›") }
     }
 }
 

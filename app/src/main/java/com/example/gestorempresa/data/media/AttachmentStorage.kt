@@ -117,6 +117,20 @@ class AttachmentStorage(context: Context, companyId: Long) {
         target.absolutePath
     }
 
+    /** Preserve the chosen PDF filename while reserving a unique path without overwriting files. */
+    suspend fun saveNamedPdf(name: String, write: (OutputStream) -> Unit): String = withContext(Dispatchers.IO) {
+        val base = requireNotNull(safeDocumentName(name))
+        folder.mkdirs()
+        var index = 0
+        var target: File
+        do {
+            target = File(folder, base + (if (index == 0) "" else "_$index") + ".pdf")
+            index++
+        } while (!target.createNewFile())
+        try { target.outputStream().use(write) } catch (e: Exception) { target.delete(); throw e }
+        target.absolutePath
+    }
+
     /** Temporary private PDF for a form that has not been saved yet. */
     suspend fun savePendingGenerated(prefix: String, extension: String, write: (OutputStream) -> Unit): String = withContext(Dispatchers.IO) {
         val safePrefix = prefix.replace(Regex("[^A-Za-z0-9_-]"), "_")
@@ -126,13 +140,23 @@ class AttachmentStorage(context: Context, companyId: Long) {
     }
 
     /** Copies a generated private-cache file to this company's durable attachment directory. */
-    suspend fun importPendingFile(path: String, prefix: String, mimeType: String): StoredFile = withContext(Dispatchers.IO) {
+    suspend fun importPendingFile(path: String, prefix: String, mimeType: String, documentName: String? = null): StoredFile = withContext(Dispatchers.IO) {
         val source = File(path).canonicalFile
         require(source.parentFile == pendingDocumentsFolder.canonicalFile && source.isFile && source.length() > 0) {
             "El documento temporal ya no está disponible."
         }
         val extension = source.extension.ifBlank { mimeType.substringAfter('/', "bin") }
-        val target = newFile(prefix, extension)
+        val target = if (mimeType == "application/pdf" && documentName != null) {
+            val base = requireNotNull(safeDocumentName(documentName))
+            folder.mkdirs()
+            var index = 0
+            var candidate: File
+            do {
+                candidate = File(folder, base + (if (index == 0) "" else "_$index") + ".pdf")
+                index++
+            } while (!candidate.createNewFile())
+            candidate
+        } else newFile(prefix, extension)
         try { source.copyTo(target, overwrite = true) }
         catch (e: Exception) { target.delete(); throw e }
         StoredFile(target.absolutePath, source.nameWithoutExtension, mimeType)

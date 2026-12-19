@@ -26,7 +26,7 @@ data class HomeWorkspaceState(
     val obligations: List<HomeObligation> = emptyList(), val tasks: List<HomeTask> = emptyList(),
     val attachments: List<HomeAttachment> = emptyList(), val materialUses: List<ConsumoMaterialEntity> = emptyList(),
     val zoneLocations: List<HomeZoneLocation> = emptyList(), val shifts: List<HomeShift> = emptyList(), val weeklyTimes: List<HomeWeeklyTime> = emptyList(),
-    val projectBudgets: List<HomeProjectBudget> = emptyList()
+    val projectBudgets: List<HomeProjectBudget> = emptyList(), val events: List<HomeEvent> = emptyList()
 ) {
     fun workerName(kind: String, id: Long): String = if (kind == "EMPLEADO")
         employees.firstOrNull { it.id == id }?.let { "${it.nombre} ${it.apellidos}" } ?: "Empleado"
@@ -148,11 +148,11 @@ open class HomeWorkspaceViewModel(val dao: HomeDao) : ViewModel() {
             val activityBase = combine(dao.assignments(), dao.obligations(), dao.tasks(), dao.attachments(), dao.materialUses()) { a, o, t, f, u ->
                 HomeWorkspaceState(assignments = a, obligations = o, tasks = t, attachments = f, materialUses = u) }
             val planning = combine(dao.shifts(), dao.weeklyTimes()) { shifts, weekly -> shifts to weekly }
-            val activity = combine(activityBase, planning) { base, plan -> base.copy(shifts = plan.first, weeklyTimes = plan.second) }
+            val activity = combine(activityBase, planning, dao.events()) { base, plan, events -> base.copy(shifts = plan.first, weeklyTimes = plan.second, events = events) }
             combine(core, catalogs, activity) { c, l, a -> c.copy(subcontractors = l.subcontractors, suppliers = l.suppliers,
                 materials = l.materials, workerMeta = l.workerMeta, zoneLocations = l.zoneLocations, assignments = a.assignments, obligations = a.obligations, tasks = a.tasks,
                 attachments = a.attachments, materialUses = a.materialUses, projectBudgets = l.projectBudgets,
-                shifts = a.shifts, weeklyTimes = a.weeklyTimes) }
+                shifts = a.shifts, weeklyTimes = a.weeklyTimes, events = a.events) }
                 .catch { emit(HomeWorkspaceState(loading = false, error = "No se han podido cargar los datos. Pulsa Reintentar.")) }
                 .collect { mutableState.value = it }
         }

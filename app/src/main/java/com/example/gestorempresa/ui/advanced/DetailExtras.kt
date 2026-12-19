@@ -83,7 +83,9 @@ fun AdvancedDetailHeader(selection: CatalogSelection, state: HomeWorkspaceState,
                 state.projects.firstOrNull { it.id == selection.id }?.let { project ->
                     val photos = state.attachments.filter { it.ownerKind == "PROYECTO" && it.ownerId == selection.id && it.type == "FOTO" }
                     val photo = photos.firstOrNull { it.category == "PORTADA" } ?: photos.firstOrNull()
-                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name, onOpen = { photo?.let(onOpenAttachment) })
+                    var viewing by remember(project.id) { mutableStateOf(false) }
+                    ProjectCover(project.titulo, project.tipo, photo?.path, photo?.name, onOpen = { viewing = true })
+                    if (viewing && photo != null) com.example.gestorempresa.ui.advanced.documents.FullscreenPhotos(photos, photo.id) { viewing = false }
                 }
             }
             else -> Unit
@@ -210,8 +212,6 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
                                 MaterialUsageCard(project.id, state, workspace, onRegisterMaterial,
                                     materialToStartUse, onMaterialUseFlowFinished)
                             }
-                            PhotosCard(owner, project.id, state.attachments, storage, workspace, onOpenAttachment,
-                                "📷 Fotos del servicio y trabajos realizados")
                         }
                     }
                 }
@@ -219,7 +219,10 @@ fun AdvancedDetailFooter(selection: CatalogSelection, state: HomeWorkspaceState,
         }
         if (selection.kind == CatalogKind.EMPLOYEES || selection.kind == CatalogKind.SUBCONTRACTORS)
             WorkZonesCard(owner, selection.id, state, workspace)
-        if (selection.kind == CatalogKind.MATERIALS) PhotosCard(owner, selection.id, state.attachments, storage, workspace, onOpenAttachment)
+        if (selection.kind in setOf(CatalogKind.MATERIALS, CatalogKind.SUPPLIERS, CatalogKind.SUBCONTRACTORS))
+            PhotosCard(owner, selection.id, state.attachments, storage, workspace, onOpenAttachment)
+        if (selection.kind == CatalogKind.PROJECTS)
+            PhotosCard(owner, selection.id, state.attachments, storage, workspace, onOpenAttachment, "Fotos del servicio y trabajos realizados")
         if (selection.kind != CatalogKind.PROJECTS ||
             state.projects.firstOrNull { it.id == selection.id }?.tipo != "PROYECTO")
             DocumentsCard(owner, selection.id, state, storage, workspace, onOpenAttachment, extraActions = {
@@ -256,6 +259,7 @@ private fun ProjectWorkersCard(projectId: Long, state: HomeWorkspaceState, onMan
 
 @Composable
 fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, workspace: HomeWorkspaceViewModel,
+    onHistory: (String?, String?) -> Unit = { _, _ -> },
     onAddMovement: (Long, Boolean) -> Unit) {
     val project = state.projects.firstOrNull { it.id == projectId } ?: return
     val costs = state.projectCosts(projectId)
@@ -286,35 +290,22 @@ fun ProjectFinanceCard(projectId: Long, state: HomeWorkspaceState, workspace: Ho
             val subcontractCosts = independent.filter { it.supplierId == null && (it.subcontractorId != null || it.category == "SUBCONTRATACIONES") }.sumOf { it.amountCents }
             FinanceLine("Costes registrados", "${"%.2f".format(costs.registeredExpenses)} €")
             FinanceLine("Resultado de gestión", "${"%+.2f".format(costs.result)} €", emphasized = true)
-            var breakdown by rememberSaveable(projectId) { mutableStateOf<String?>(null) }
-            listOf("Ingresos", "Personal", "Materiales", "Subcontrataciones", "Otros gastos").forEach { category ->
-                TextButton(onClick = { breakdown = if (breakdown == category) null else category }) { Text("Ver $category") }
-                if (breakdown == category) {
-                    val lines = when (category) {
-                        "Personal" -> state.hours.filter { it.unidadTrabajoId == projectId }.map {
-                            "${it.fecha} · ${state.workerName(if (it.empleadoId != null) "EMPLEADO" else "SUBCONTRATADO", it.empleadoId ?: it.subcontratadoId ?: 0)} · ${it.horasTrabajadas} h · ${"%.2f".format(it.horasTrabajadas * it.costeHoraAplicado)} €"
-                        }
-                        "Materiales" -> state.materialUses.filter { it.unidadTrabajoId == projectId }.map { use ->
-                            val name = state.materials.firstOrNull { it.id == use.materialId }?.nombreMaterial ?: "Material"
-                            "${use.fecha} · $name · ${"%.2f".format(use.cantidad * use.precioUnitarioAplicado)} €"
-                        }
-                        else -> (if (category == "Ingresos") state.movements.filter { it.projectId == projectId && it.income }
-                            else com.example.gestorempresa.ui.advanced.stats.unmatchedExpenses(state,
-                                state.movements.filter { it.projectId == projectId && !it.income }).filter {
-                                when (category) {
-                                    "Proveedores" -> it.supplierId != null
-                                    "Subcontrataciones" -> it.subcontractorId != null || (it.supplierId == null && it.category == "SUBCONTRATACIONES")
-                                    else -> it.supplierId == null && it.subcontractorId == null && it.category != "SUBCONTRATACIONES"
-                                }
-                            }).map {
-                            val partner = it.supplierId?.let { id -> state.suppliers.firstOrNull { s -> s.id == id }?.nombreEmpresa }
-                                ?: it.subcontractorId?.let { id -> state.subcontractors.firstOrNull { s -> s.id == id }?.nombreComercial }
-                            "${it.date} · ${it.concept}${partner?.let { name -> " · $name" }.orEmpty()} · ${"%.2f".format(it.amountCents / 100.0)} €"
-                        }
-                    }
-                    lines.ifEmpty { listOf("Sin registros") }.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val groups = com.example.gestorempresa.ui.advanced.stats.projectExpenseGroups(state, projectId)
+            val groupNames = (listOf("PERSONAL", "MATERIALES") + groups.keys.sorted()).distinct()
+            TextButton(onClick = { onHistory("Ingresos", null) }) { Text("Ingresos · ${"%.2f".format(costs.income)} €  ›") }
+            groupNames.forEach { group ->
+                val operational = when (group) {
+                    "PERSONAL" -> costs.personnel
+                    "MATERIALES" -> costs.materials
+                    else -> 0.0
+                }
+                val amount = operational + groups[group].orEmpty().sumOf { it.amountCents } / 100.0
+                TextButton(onClick = { onHistory("Gastos", group) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("${group.lowercase().replaceFirstChar(Char::uppercase)} · ${"%.2f".format(amount)} €", Modifier.weight(1f))
+                    Text("›")
                 }
             }
+            TextButton(onClick = { onHistory(null, null) }) { Text("Historial económico  ›") }
             Text("El presupuesto acordado es la referencia de cobro. El pendiente resta los cobros; los costes se calculan por separado.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -48,16 +48,18 @@ data class MovementFilterState(
     val projectId: Long? = null,
     val minCents: Long? = null,
     val maxCents: Long? = null,
-    val collection: String = "Todos"
+    val collection: String = "Todos",
+    val costGroup: String? = null
 ) {
     val activeCount: Int get() = listOf(query.isNotBlank(), kind != "Todos", category != "Todas",
-        fromDate.isNotBlank(), toDate.isNotBlank(), projectId != null, minCents != null, maxCents != null, collection != "Todos").count { it }
+        fromDate.isNotBlank(), toDate.isNotBlank(), projectId != null, minCents != null, maxCents != null, collection != "Todos", costGroup != null).count { it }
     val datesInvalid: Boolean get() = (fromDate.isNotBlank() && !isIsoDate(fromDate)) || (toDate.isNotBlank() && !isIsoDate(toDate)) ||
         (fromDate.isNotBlank() && toDate.isNotBlank() && fromDate > toDate)
 
     fun apply(movements: List<HomeMovement>): List<HomeMovement> =
         filterMovements(movements, query, kind, category, fromDate, toDate, projectId).filter {
-            (minCents == null || it.amountCents >= minCents) && (maxCents == null || it.amountCents <= maxCents) &&
+            (costGroup == null || expenseGroup(it.category) == costGroup) &&
+                (minCents == null || it.amountCents >= minCents) && (maxCents == null || it.amountCents <= maxCents) &&
                 when (collection) {
                     "Cobrados" -> it.income && it.collectedCents > 0
                     "Pendientes" -> it.income && it.collectionStatus in setOf("PENDIENTE", "PARCIAL")
@@ -67,8 +69,17 @@ data class MovementFilterState(
         }
 }
 
-private fun String.movementKey(): String = Normalizer.normalize(trim(), Normalizer.Form.NFD)
+internal fun String.movementKey(): String = Normalizer.normalize(trim(), Normalizer.Form.NFD)
     .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
+
+/** Keeps historical and user-defined categories visible without changing stored movements. */
+fun expenseGroup(category: String): String = when (category.movementKey()) {
+    "material", "materiales" -> "MATERIALES"
+    "personal", "mano de obra" -> "PERSONAL"
+    "subcontratacion", "subcontrataciones", "subcontratistas" -> "SUBCONTRATACIONES"
+    "" -> "OTRO"
+    else -> category.trim().uppercase(Locale.ROOT)
+}
 
 private fun isIsoDate(value: String): Boolean = try {
     java.time.LocalDate.parse(value).toString() == value

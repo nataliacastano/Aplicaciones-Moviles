@@ -108,6 +108,10 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
     var editingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
     var adjustingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
     var deletingPhoto by remember { mutableStateOf<HomeAttachment?>(null) }
+    var viewingPhoto by remember { mutableStateOf<Long?>(null) }
+    viewingPhoto?.let { id ->
+        com.example.gestorempresa.ui.advanced.documents.FullscreenPhotos(photos, id) { viewingPhoto = null }
+    }
     val context = LocalContext.current
     var replacingPhotoId by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedImage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -136,7 +140,7 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
                 items(photos, key = { it.id }) { photo ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val availability = attachmentAvailability(photo.path, storage.folder)
-                        LocalImage(photo.path.takeIf { availability == AttachmentAvailability.LOCAL }, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320) { onOpen(photo) }
+                        LocalImage(photo.path.takeIf { availability == AttachmentAvailability.LOCAL }, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320) { viewingPhoto = photo.id }
                         if (availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability), style = MaterialTheme.typography.labelSmall)
                         Text(if (photo.category == "PORTADA") "Portada · ${photo.createdAt}" else photo.createdAt,
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

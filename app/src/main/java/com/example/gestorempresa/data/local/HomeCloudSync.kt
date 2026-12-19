@@ -464,6 +464,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         dao.assignments().first().forEach { add(local("assignment", identity(it.workerKind, it.workerId.toString(), it.projectId.toString()), it)) }
         dao.obligations().first().forEach { add(local("obligation", it.id.toString(), it)) }
         dao.tasks().first().forEach { add(local("task", it.id.toString(), it)) }
+        dao.events().first().forEach { add(local("event", it.id.toString(), it)) }
         dao.materialUses().first().forEach { add(local("materialUse", it.id.toString(), it)) }
         dao.zoneLocations().first().forEach { add(local("zoneLocation", identity(it.workerKind, it.workerId.toString(), it.workZone), it)) }
         dao.shifts().first().forEach { add(local("shift", it.id.toString(), it)) }
@@ -524,6 +525,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             "assignment" -> dao.putSyncedAssignment(JSON.decodeFromString(value.payload))
             "obligation" -> dao.putSyncedObligation(JSON.decodeFromString(value.payload))
             "task" -> dao.putSyncedTask(JSON.decodeFromString(value.payload))
+            "event" -> dao.putSyncedEvent(JSON.decodeFromString(value.payload))
             "materialUse" -> dao.putSyncedMaterialUse(JSON.decodeFromString(value.payload))
             "zoneLocation" -> dao.putSyncedZoneLocation(JSON.decodeFromString(value.payload))
             "shift" -> dao.putSyncedShift(JSON.decodeFromString(value.payload))
@@ -548,6 +550,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             "assignment" -> identityParts(value.identity).let { dao.removeSyncedAssignment(it[0], it[1].toLong(), it[2].toLong()) }
             "obligation" -> dao.removeSyncedObligation(value.identity.toLong())
             "task" -> dao.removeSyncedTask(value.identity.toLong())
+            "event" -> dao.removeSyncedEvent(value.identity.toLong())
             "materialUse" -> dao.removeSyncedMaterialUse(value.identity.toLong())
             "zoneLocation" -> identityParts(value.identity).let { dao.removeSyncedZoneLocation(it[0], it[1].toLong(), it[2]) }
             "shift" -> dao.removeSyncedShift(value.identity.toLong())
@@ -648,6 +651,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             "assignment" -> JSON.encodeToString(JSON.decodeFromString<HomeAssignment>(payload))
             "obligation" -> JSON.encodeToString(JSON.decodeFromString<HomeObligation>(payload))
             "task" -> JSON.encodeToString(JSON.decodeFromString<HomeTask>(payload))
+            "event" -> JSON.encodeToString(JSON.decodeFromString<HomeEvent>(payload))
             "materialUse" -> JSON.encodeToString(JSON.decodeFromString<ConsumoMaterialEntity>(payload))
             "zoneLocation" -> JSON.encodeToString(JSON.decodeFromString<HomeZoneLocation>(payload))
             "shift" -> JSON.encodeToString(JSON.decodeFromString<HomeShift>(payload))

@@ -79,6 +79,15 @@ data class HomeSyncDeletionEntity(
 
 @Dao
 interface HomeDao {
+    @Query("SELECT * FROM home_events ORDER BY date, startTime, id") fun events(): Flow<List<HomeEvent>>
+    @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedEvent(value: HomeEvent)
+    suspend fun saveEvent(value: HomeEvent) = putSyncedEvent(value.withCloudId())
+    @Query("SELECT * FROM home_events WHERE id = :id") suspend fun eventOnce(id: Long): HomeEvent?
+    @Query("DELETE FROM home_events WHERE id = :id") suspend fun removeSyncedEvent(id: Long)
+    @Transaction suspend fun deleteEvent(id: Long) {
+        eventOnce(id)?.let { queueLocalDeletion("event", id.toString(), it) }
+        removeSyncedEvent(id)
+    }
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun enqueueSyncDeletion(value: HomeSyncDeletionEntity)
     @Query("SELECT * FROM home_sync_deletions ORDER BY createdAtMillis") suspend fun pendingSyncDeletions(): List<HomeSyncDeletionEntity>
     @Query("DELETE FROM home_sync_deletions WHERE documentId = :documentId") suspend fun acknowledgeSyncDeletion(documentId: String)
@@ -336,6 +345,14 @@ interface HomeDao {
     }
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedShift(value: HomeShift)
     @Update suspend fun updateShift(value: HomeShift)
+    @Transaction suspend fun updateShiftChecked(base: HomeShift, value: HomeShift) {
+        val current = shiftOnce(base.id) ?: throw ConcurrentRecordEditException(listOf("turno eliminado"))
+        if (current != base) throw ConcurrentRecordEditException(listOf("turno"))
+        require(com.example.gestorempresa.ui.home.findShiftConflicts(value, shifts().first()).isEmpty()) {
+            "El turno se solapa con otro horario del trabajador."
+        }
+        updateShift(value)
+    }
     @Query("SELECT * FROM home_shifts WHERE id = :id") suspend fun shiftOnce(id: Long): HomeShift?
     @Query("DELETE FROM home_shifts WHERE id = :id") suspend fun deleteShiftRow(id: Long)
     @Transaction suspend fun deleteShift(id: Long) {
@@ -352,6 +369,12 @@ interface HomeDao {
         val days = dayOfWeeks.distinct().sorted()
         require(days.isNotEmpty() && days.all { it in 1..7 }) { "Selecciona al menos un día válido." }
         val existing = existingId?.let { weeklyTimeOnce(it) ?: throw IllegalStateException("El horario ya no está disponible.") }
+        val other = weeklyTimes().first()
+        require(days.none { day -> other.any { it.id != existingId && it.scheduleKind == template.scheduleKind &&
+            it.workerKind == template.workerKind && it.workerId == template.workerId && it.projectId == template.projectId &&
+            it.dayOfWeek == day && it.startTime == template.startTime && it.endTime == template.endTime } }) {
+            "Ya existe ese tramo semanal."
+        }
         if (existing == null) {
             days.forEach { day -> addWeeklyTime(template.copy(id = 0, dayOfWeek = day)) }
         } else {
@@ -571,6 +594,7 @@ private fun ProveedorEntity.withCloudId() = if (id > 0) this else copy(id = clou
 private fun MaterialEntity.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeObligation.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeTask.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
+private fun HomeEvent.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeShift.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeWeeklyTime.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
 private fun HomeAttachment.withCloudId() = if (id > 0) this else copy(id = cloudRecordId())
@@ -599,7 +623,7 @@ private suspend inline fun <reified T> HomeDao.queueLocalDeletion(kind: String, 
     @Database(entities = [EmpleadoEntity::class, UnidadTrabajoEntity::class,
     RegistroHorasEntity::class, HomeMovement::class, SubcontratadoEntity::class, ProveedorEntity::class,
     MaterialEntity::class, HomeWorkerMeta::class, HomeAssignment::class, HomeObligation::class,
-    HomeTask::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 17, exportSchema = true,
+    HomeTask::class, HomeEvent::class, HomeAttachment::class, ConsumoMaterialEntity::class, HomeZoneLocation::class, HomeShift::class, HomeWeeklyTime::class, HomeProjectBudget::class, QuickRegistrationImportEntity::class, HomeSyncDeletionEntity::class], version = 18, exportSchema = true,
     // 3 → 4 solo crea las tablas de adjuntos y de consumo de materiales (funciones avanzadas).
     // 5 → 6 crea la tabla de ubicaciones de las zonas laborales.
     autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 3, to = 4), AutoMigration(from = 5, to = 6)])
@@ -619,7 +643,7 @@ abstract class HomeDatabase : RoomDatabase() {
                 }
                 Room.databaseBuilder(context.applicationContext, HomeDatabase::class.java,
                     databaseName).addMigrations(HOME_MIGRATION_2_3, HOME_MIGRATION_4_5, HOME_MIGRATION_6_7, HOME_MIGRATION_7_8,
-                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14, HOME_MIGRATION_14_15, HOME_MIGRATION_15_16, HOME_MIGRATION_16_17).build()
+                        HOME_MIGRATION_8_9, HOME_MIGRATION_9_10, HOME_MIGRATION_10_11, HOME_MIGRATION_11_12, HOME_MIGRATION_12_13, HOME_MIGRATION_13_14, HOME_MIGRATION_14_15, HOME_MIGRATION_15_16, HOME_MIGRATION_16_17, HOME_MIGRATION_17_18).build()
             }
         }
     }
@@ -715,5 +739,11 @@ private val HOME_MIGRATION_16_17 = object : Migration(16, 17) {
         db.execSQL("ALTER TABLE movimientos ADD COLUMN collectionsJson TEXT NOT NULL DEFAULT '[]'")
         db.execSQL("ALTER TABLE home_shifts ADD COLUMN templateName TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE home_shifts ADD COLUMN exceptionKind TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+internal val HOME_MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS `home_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `title` TEXT NOT NULL, `date` TEXT NOT NULL, `startTime` TEXT NOT NULL, `endTime` TEXT NOT NULL, `allDay` INTEGER NOT NULL, `notes` TEXT NOT NULL, `projectId` INTEGER, `workerKind` TEXT NOT NULL, `workerId` INTEGER)")
     }
 }

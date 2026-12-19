@@ -45,6 +45,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.gestorempresa.data.local.HomeAttachment
 import com.example.gestorempresa.data.media.AttachmentStorage
+import com.example.gestorempresa.data.media.safeDocumentName
 import com.example.gestorempresa.data.media.moveDocumentPage
 import com.example.gestorempresa.data.media.writeScannedPdf
 import com.example.gestorempresa.ui.advanced.forms.DateField
@@ -105,7 +106,7 @@ fun DocumentScanDialog(
     var pages by rememberSaveable(ownerKind, ownerId, saver = pagesSaver) { mutableStateOf(emptyList()) }
     val categories = remember(ownerKind) { categoriesFor(ownerKind) }
     var category by rememberSaveable(ownerKind, ownerId) { mutableStateOf(categories.first()) }
-    var title by rememberSaveable(ownerKind, ownerId) { mutableStateOf("") }
+    var title by rememberSaveable(ownerKind, ownerId) { mutableStateOf("Documento_${LocalDate.now()}") }
     var expiresAt by rememberSaveable(ownerKind, ownerId) { mutableStateOf("") }
     var choosingSource by remember { mutableStateOf(false) }
     var pendingCropPath by rememberSaveable(ownerKind, ownerId) { mutableStateOf<String?>(null) }
@@ -164,7 +165,7 @@ fun DocumentScanDialog(
                 pendingCropPath = null
                 error = "La fotografía temporal ya no está disponible. Vuelve a hacerla o selecciónala de nuevo."
             }
-        } else DocumentPageCropDialog(path, initialPage = if (editingPage) pages.getOrNull(replacingIndex) else null,
+        } else DocumentPageEditor(path, initialPage = if (editingPage) pages.getOrNull(replacingIndex) else null,
             onConfirm = { cropped ->
                 if (replacingIndex in pages.indices) {
                     adjustmentStore.discard(pages[replacingIndex])
@@ -268,7 +269,7 @@ fun DocumentScanDialog(
                     ChoiceField("Tipo de documento", categoryLabel(category), categories.map(::categoryLabel), !busy) { label ->
                         category = categories.first { categoryLabel(it) == label }
                     }
-                    TextField(title, { title = it }, label = { Text("Descripción (opcional)") }, singleLine = true, enabled = !busy,
+                    TextField(title, { title = it }, label = { Text("Nombre del documento") }, singleLine = true, enabled = !busy,
                         modifier = Modifier.fillMaxWidth())
                     DateField("Caduca el (opcional)", expiresAt, { expiresAt = it }, enabled = !busy)
                 }
@@ -277,7 +278,7 @@ fun DocumentScanDialog(
             }
         },
         confirmButton = {
-            Button(enabled = pages.isNotEmpty() && !busy && !saving, onClick = {
+            Button(enabled = pages.isNotEmpty() && title.isNotBlank() && !busy && !saving, onClick = {
                 val dateProblem = dateError(expiresAt, required = false)
                 if (dateProblem != null) { error = dateProblem; return@Button }
                 busy = true
@@ -287,13 +288,15 @@ fun DocumentScanDialog(
                     var storedPath: String? = null
                     val pendingMode = onDocumentCaptured != null
                     try {
+                        val documentName = safeDocumentName(title)
+                        if (documentName == null) { error = "Escribe un nombre válido para el documento."; return@launch }
                         storedPath = withContext(Dispatchers.IO) {
                             val writer: (java.io.OutputStream) -> Unit = { output -> writeScannedPdf(pageSnapshot, output) }
-                            if (pendingMode) storage.savePendingGenerated("escaneo_laboral", "pdf", writer)
-                            else storage.saveGenerated("documento_escaneado", "pdf", writer)
+                            if (pendingMode) storage.savePendingGenerated(documentName, "pdf", writer)
+                            else storage.saveNamedPdf(documentName, writer)
                         }
                         val filePath = requireNotNull(storedPath)
-                        val displayName = title.trim().ifBlank { "Escaneo ${LocalDate.now()}" }
+                        val displayName = "$documentName.pdf"
                         val attachment = HomeAttachment(ownerKind = ownerKind, ownerId = ownerId,
                             type = "DOCUMENTO", category = category, name = displayName, description = title.trim(),
                             path = filePath, mimeType = "application/pdf", createdAt = LocalDate.now().toString(),

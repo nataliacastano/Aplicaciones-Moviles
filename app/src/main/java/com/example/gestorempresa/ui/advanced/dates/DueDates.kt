@@ -17,7 +17,8 @@ enum class DueKind(val label: String, val isExpiry: Boolean) {
     FIN("Finalización prevista", false),
     HORARIO("Horario laboral", false),
     EXCEPCION("Excepción laboral", false),
-    TAREA("Tarea programada", false)
+    TAREA("Tarea programada", false),
+    EVENTO("Evento", false)
 }
 
 /**
@@ -36,7 +37,8 @@ data class DueItem(
     val done: Boolean = false,
     val target: CatalogSelection? = null,
     val sourceId: String = "",
-    val workerId: Long? = null
+    val workerId: Long? = null,
+    val eventId: Long? = null
 ) {
     fun status(today: LocalDate, warnDays: Int): DueStatus = when {
         done -> DueStatus.HECHO
@@ -55,6 +57,13 @@ private fun parse(value: String?): LocalDate? = try { value?.let(LocalDate::pars
  */
 fun HomeWorkspaceState.dueItems(): List<DueItem> {
     val items = mutableListOf<DueItem>()
+    events.forEach { event ->
+        parse(event.date)?.let { date ->
+            items += DueItem(date, DueKind.EVENTO, event.title,
+                listOf(event.startTime.takeIf { !event.allDay && it.isNotBlank() }, event.notes.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · "),
+                sourceId = "event:${event.id}", workerId = event.workerId, eventId = event.id)
+        }
+    }
     fun workerTarget(kind: String, id: Long) = CatalogSelection(if (kind == "EMPLEADO") CatalogKind.EMPLOYEES else CatalogKind.SUBCONTRACTORS, id)
     obligations.forEach { o ->
         val date = parse(o.dueDate) ?: return@forEach

@@ -157,8 +157,11 @@ fun ProfileContent(
 /** Foto, nombre y cargo del administrador, con los botones para cambiar la foto. */
 @Composable
 private fun CabeceraPerfil(perfil: PerfilAdministrador, guardando: Boolean, onElegirFoto: () -> Unit, onQuitarFoto: () -> Unit, onEditarFoto: () -> Unit) {
+    var viewing by androidx.compose.runtime.remember(perfil.fotoRuta) { androidx.compose.runtime.mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ProfileAvatar(perfil.fotoRuta, perfil.iniciales, onClick = if (guardando) null else onElegirFoto)
+        ProfileAvatar(perfil.fotoRuta, perfil.iniciales)
+        if (perfil.fotoRuta != null) androidx.compose.material3.TextButton(onClick = { viewing = true }) { Text("Ver fotografía") }
+        androidx.compose.material3.TextButton(onClick = onElegirFoto, enabled = !guardando) { Text("Cambiar foto") }
         Text(perfil.nombreCompleto, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
         Text(
             listOf(perfil.cargo, perfil.empresa.nombre).filter { it.isNotBlank() }.joinToString(" · "),
@@ -171,6 +174,11 @@ private fun CabeceraPerfil(perfil: PerfilAdministrador, guardando: Boolean, onEl
                 TextButton(onClick = onQuitarFoto, enabled = !guardando) { Text("Quitar foto") }
             }
         }
+    }
+    if (viewing && perfil.fotoRuta != null) {
+        val photo = com.example.gestorempresa.data.local.HomeAttachment(id = 1, ownerKind = "PERFIL", ownerId = 0,
+            type = "FOTO", category = "FOTO", name = "Foto de perfil", path = perfil.fotoRuta!!, mimeType = "image/jpeg", createdAt = "")
+        com.example.gestorempresa.ui.advanced.documents.FullscreenPhotos(listOf(photo), 1) { viewing = false }
     }
 }
 
