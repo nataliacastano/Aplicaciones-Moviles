@@ -47,7 +47,7 @@ fun CatalogScreen(kind: CatalogKind, state: HomeWorkspaceState, vm: HomeWorkspac
     fun update(value: CatalogFilters) = vm.filter(kind, value)
     BoxWithConstraints(Modifier.fillMaxSize()) {
     LazyColumn(modifier = Modifier.widthIn(max = 1040.dp).fillMaxWidth().align(Alignment.TopCenter).testTag("catalog-list"),
-        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { TextButton(onClick = onBack) { Text("Volver") } }
         item { Text(kind.title, style = MaterialTheme.typography.headlineMedium) }
         item { Button(onClick = { onNavigate(kind.newRoute) }) { Text("+ Añadir") } }

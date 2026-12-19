@@ -62,31 +62,6 @@ class PhotoAdjustmentStore(private val context: Context) {
         } catch (e: Exception) { output.delete(); File(output.path + ".source").delete(); File(output.path + ".frame").delete(); throw e }
         finally { if (cut !== bitmap) cut.recycle() }
     }
-    suspend fun documentPage(bitmap: Bitmap, corners: DocumentQuadrilateral, turns: Int, filter: String, sourcePath: String): File = withContext(Dispatchers.IO) {
-        val corrected = cropDocumentPerspective(bitmap, corners)
-        val result = com.example.gestorempresa.data.media.applyDocumentEffects(corrected, turns, filter)
-        val output = File(folder, "pagina_${UUID.randomUUID()}.jpg")
-        try {
-            output.outputStream().use { check(result.compress(Bitmap.CompressFormat.JPEG, 92, it)) }
-            File(sourcePath).copyTo(File(output.path + ".source"), overwrite = false)
-            val metadata = org.json.JSONArray(corners.points().flatMap { listOf(it.x.toDouble(), it.y.toDouble()) })
-            File(output.path + ".corners").writeText(metadata.toString())
-            File(output.path + ".effects").writeText(org.json.JSONArray(listOf(turns, filter)).toString())
-            output
-        } catch (e: Exception) { output.delete(); File(output.path + ".source").delete(); File(output.path + ".corners").delete(); File(output.path + ".effects").delete(); throw e }
-        finally { if (result !== corrected) result.recycle(); corrected.recycle() }
-    }
-    /** Free four-corner crop with perspective correction for a document page. */
-    suspend fun cropDocument(bitmap: Bitmap, corners: DocumentQuadrilateral): File = withContext(Dispatchers.IO) {
-        val corrected = cropDocumentPerspective(bitmap, corners)
-        val output = File(folder, "pagina_${UUID.randomUUID()}.jpg")
-        try {
-            output.outputStream().use { check(corrected.compress(Bitmap.CompressFormat.JPEG, 90, it)) }
-            output
-        } catch (e: Exception) { output.delete(); throw e }
-        finally { corrected.recycle() }
-    }
-    /** Keeps the whole decoded image and its aspect ratio for project/material photographs. */
     suspend fun preserve(bitmap: Bitmap): File = withContext(Dispatchers.IO) {
         val output = File(folder, "imagen_completa_${UUID.randomUUID()}.jpg")
         try {

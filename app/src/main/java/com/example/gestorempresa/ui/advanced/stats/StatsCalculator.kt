@@ -1,6 +1,7 @@
 package com.example.gestorempresa.ui.advanced.stats
 
 import com.example.gestorempresa.ui.home.HomeWorkspaceState
+import com.example.gestorempresa.ui.home.expenseGroup
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.max
@@ -54,7 +55,7 @@ internal fun unmatchedExpenses(state: HomeWorkspaceState, expenses: List<HomeMov
     fun cents(value: Double) = BigDecimal.valueOf(value).movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
     return expenses.sortedBy { it.id }.filterNot { move ->
         if (move.income) return@filterNot false
-        val link = when (move.category) {
+        val link = when (expenseGroup(move.category)) {
             "PERSONAL" -> move.workHoursId?.let { id ->
                 state.hours.firstOrNull { it.id == id && id > 0 && it.unidadTrabajoId == move.projectId &&
                     cents(it.horasTrabajadas * it.costeHoraAplicado) == move.amountCents }?.let { "PERSONAL" to id }
@@ -68,6 +69,11 @@ internal fun unmatchedExpenses(state: HomeWorkspaceState, expenses: List<HomeMov
         link != null && consumed.add(link)
     }
 }
+
+/** The same unmatched movements used by projectCosts, grouped without losing historical categories. */
+fun projectExpenseGroups(state: HomeWorkspaceState, projectId: Long): Map<String, List<HomeMovement>> =
+    unmatchedExpenses(state, state.movements.filter { it.projectId == projectId && !it.income })
+        .groupBy { expenseGroup(it.category) }
 
 /** Possible historical matches are advisory and never change totals. */
 internal fun possibleCostMatches(state: HomeWorkspaceState): List<HomeMovement> {

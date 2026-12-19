@@ -44,7 +44,7 @@ fun statusColor(status: DueStatus): Color = when (status) {
 @Composable
 fun CalendarScreen(state: HomeWorkspaceState, warnDays: Int, onOpen: (CatalogSelection) -> Unit, onNotifyNow: () -> Unit,
     templates: com.example.gestorempresa.ui.advanced.communication.MessageTemplateStore, includeExpiries: Boolean = true, includeTasks: Boolean = true,
-    modifier: Modifier = Modifier, today: LocalDate = LocalDate.now()) {
+    modifier: Modifier = Modifier, today: LocalDate = LocalDate.now(), onAddEvent: () -> Unit = {}, onOpenEvent: (Long) -> Unit = {}) {
     var reviewingNotice by remember { mutableStateOf(false) }
     if (reviewingNotice) NotifyNowDialog(state, today, warnDays, includeExpiries, includeTasks, templates,
         onConfirm = { reviewingNotice = false; onNotifyNow() }, onDismiss = { reviewingNotice = false })
@@ -75,7 +75,7 @@ fun CalendarScreen(state: HomeWorkspaceState, warnDays: Int, onOpen: (CatalogSel
         val kindMatches = when (kindFilter) {
             "HORARIOS" -> item.kind == DueKind.HORARIO
             "EXCEPCIONES" -> item.kind == DueKind.EXCEPCION
-            "PLANIFICACION" -> item.kind in listOf(DueKind.INICIO, DueKind.FIN, DueKind.TAREA)
+            "PLANIFICACION" -> item.kind in listOf(DueKind.INICIO, DueKind.FIN, DueKind.TAREA, DueKind.EVENTO)
             "VENCIMIENTOS" -> item.kind.isExpiry
             else -> true
         }
@@ -86,10 +86,11 @@ fun CalendarScreen(state: HomeWorkspaceState, warnDays: Int, onOpen: (CatalogSel
     }
     val shown = unfiltered.filter(::matches).distinctBy { it.sourceId.ifEmpty { it.toString() } }
 
-    LazyColumn(modifier.fillMaxSize().testTag("calendar-screen"), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize().testTag("calendar-screen"), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Fechas y vencimientos", style = MaterialTheme.typography.headlineMedium)
+                Button(onClick = onAddEvent) { Text("Añadir evento") }
                 Text("Vencimientos de reconocimientos, cursos, contratos y documentos. «Próximo» es lo que vence en los próximos $warnDays días " +
                     "(se cambia en Ajustes); lo que vence hoy aún es válido hoy." +
                     (if (overview.pendingWithoutDate > 0) " Documentos pendientes sin fecha: ${overview.pendingWithoutDate}." else ""),
@@ -151,7 +152,7 @@ fun CalendarScreen(state: HomeWorkspaceState, warnDays: Int, onOpen: (CatalogSel
         if (shown.isEmpty()) item { Text("No hay fechas para mostrar.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(shown.size) { index ->
             val item = shown[index]
-            DueRow(item, item.status(today, warnDays)) { item.target?.let(onOpen) }
+            DueRow(item, item.status(today, warnDays)) { if (item.eventId != null) onOpenEvent(item.eventId) else item.target?.let(onOpen) }
         }
         item {
             OutlinedButton(onClick = { reviewingNotice = true }, modifier = Modifier.fillMaxWidth()) { Text("🔔 Revisar el aviso de vencimientos") }
@@ -210,7 +211,7 @@ private fun MonthGrid(month: YearMonth, today: LocalDate, items: List<DueItem>, 
 
 @Composable
 private fun DueRow(item: DueItem, status: DueStatus, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(enabled = item.target != null, onClick = onClick), shape = RoundedCornerShape(14.dp),
+    Card(Modifier.fillMaxWidth().clickable(enabled = item.target != null || item.eventId != null, onClick = onClick), shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.width(4.dp).height(40.dp).clip(RoundedCornerShape(2.dp)).background(statusColor(status)))

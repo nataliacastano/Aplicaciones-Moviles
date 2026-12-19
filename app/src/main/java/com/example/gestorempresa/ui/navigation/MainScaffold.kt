@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,6 +47,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -80,8 +84,8 @@ import kotlinx.coroutines.launch
 enum class SeccionPrincipal(val titulo: String, val iconoSeleccionado: ImageVector, val icono: ImageVector) {
     INICIO("Inicio", Icons.Filled.Home, Icons.Outlined.Home),
     PERFIL("Perfil", Icons.Filled.Person, Icons.Outlined.Person),
-    AGENDA("Agenda", Icons.Filled.DateRange, Icons.Outlined.Settings),
-    REGISTRAR("Registrar", Icons.Filled.Add, Icons.Outlined.Person),
+    AGENDA("Agenda", Icons.Filled.DateRange, Icons.Outlined.DateRange),
+    REGISTRAR("Registrar", Icons.Filled.Add, Icons.Filled.Add),
     AJUSTES("Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
@@ -100,6 +104,7 @@ fun MainScaffold(
     var homeResetSignal by rememberSaveable { mutableIntStateOf(0) }
     var routeRequest by rememberSaveable { mutableStateOf("") }
     var requestCount by rememberSaveable { mutableIntStateOf(0) }
+    var registerPanel by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     var tutorialVisible by rememberSaveable(sesion.usuario.id) { mutableStateOf(false) }
     LaunchedEffect(sesion.usuario.id) {
@@ -164,75 +169,10 @@ fun MainScaffold(
     // Desde Perfil o Ajustes, el botón Atrás vuelve a Inicio en lugar de cerrar la app.
     BackHandler(enabled = seccion != SeccionPrincipal.INICIO) { seccion = SeccionPrincipal.INICIO }
 
-    Scaffold(
-        bottomBar = {
-            Column(
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Surface(
-                    modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
-                    shape = RoundedCornerShape(30.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .95f),
-                    tonalElevation = 3.dp,
-                    shadowElevation = 9.dp,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        listOf(SeccionPrincipal.INICIO, SeccionPrincipal.AGENDA, SeccionPrincipal.REGISTRAR, SeccionPrincipal.AJUSTES).forEach { opcion ->
-                            val seleccionada = seccion == opcion
-                            Surface(
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                                    .testTag("main-${opcion.name}")
-                                    .semantics { selected = seleccionada }
-                                    .clip(RoundedCornerShape(24.dp))
-                                    .clickable(role = Role.Tab) {
-                                        if (opcion == SeccionPrincipal.INICIO) {
-                                            homeResetSignal++
-                                            seccion = SeccionPrincipal.INICIO
-                                        } else if (opcion == SeccionPrincipal.AGENDA || opcion == SeccionPrincipal.REGISTRAR) {
-                                            routeRequest = if (opcion == SeccionPrincipal.AGENDA) "calendar" else "register-hub"
-                                            requestCount++; seccion = SeccionPrincipal.INICIO
-                                        } else { settingsSection = null; seccion = opcion }
-                                    },
-                                shape = RoundedCornerShape(24.dp),
-                                color = if (seleccionada) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                            ) {
-                                Column(
-                                    modifier = Modifier.fillMaxSize(),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    Icon(
-                                            if (seleccionada) opcion.iconoSeleccionado else opcion.icono,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(22.dp),
-                                            tint = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
-                                                else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        opcion.titulo,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
-                                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    ) { padding ->
+    Scaffold { padding ->
+
         // imePadding: deja hueco para el teclado al escribir en los formularios.
+        Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
             estadoSecciones.SaveableStateProvider(seccion.name) {
                 when (seccion) {
@@ -286,7 +226,82 @@ fun MainScaffold(
                 }
             }
         }
+        if (WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) == 0) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth(),
+                    shape = RoundedCornerShape(30.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .95f),
+                    tonalElevation = 3.dp,
+                    shadowElevation = 9.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(SeccionPrincipal.INICIO, SeccionPrincipal.AGENDA, SeccionPrincipal.REGISTRAR, SeccionPrincipal.AJUSTES).forEach { opcion ->
+                            val seleccionada = seccion == opcion
+                            Surface(
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                    .testTag("main-${opcion.name}")
+                                    .semantics { selected = seleccionada }
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .clickable(role = Role.Tab) {
+                                        if (opcion == SeccionPrincipal.INICIO) {
+                                            homeResetSignal++
+                                            seccion = SeccionPrincipal.INICIO
+                                        } else if (opcion == SeccionPrincipal.REGISTRAR) {
+                                            registerPanel = true
+                                        } else if (opcion == SeccionPrincipal.AGENDA) {
+                                            routeRequest = "calendar"
+                                            requestCount++; seccion = SeccionPrincipal.INICIO
+                                        } else { settingsSection = null; seccion = opcion }
+                                    },
+                                shape = RoundedCornerShape(24.dp),
+                                color = if (seleccionada) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                            if (seleccionada) opcion.iconoSeleccionado else opcion.icono,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                            tint = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        opcion.titulo,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (seleccionada) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
     }
+    if (registerPanel) NewRecordSheet(onDismiss = { registerPanel = false }, onSelect = { route ->
+        registerPanel = false
+        routeRequest = route
+        requestCount++
+        seccion = SeccionPrincipal.INICIO
+    })
     if (confirmarCierre) AlertDialog(onDismissRequest = { confirmarCierre = false }, title = { Text("¿Cerrar sesión?") },
         text = { Text("Se cerrará la sesión de este dispositivo.") },
         confirmButton = { Button(onClick = { confirmarCierre = false; cerrarSesion() }) { Text("Cerrar sesión") } },

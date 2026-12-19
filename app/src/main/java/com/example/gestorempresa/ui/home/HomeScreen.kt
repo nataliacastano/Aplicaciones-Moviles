@@ -64,7 +64,7 @@ fun HomeScreen(
 
     LazyColumn(
         modifier = modifier.testTag("home-list").fillMaxSize().background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         // Resumen general, discreto, debajo del encabezado.
