@@ -9,6 +9,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.gestorempresa.data.local.HomeEvent
+import com.example.gestorempresa.data.local.eventTitleError
 import com.example.gestorempresa.ui.advanced.forms.DateField
 import com.example.gestorempresa.ui.advanced.forms.TimeField
 import com.example.gestorempresa.ui.advanced.forms.dateError
@@ -28,6 +29,7 @@ fun EventEditor(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, eventId: 
     var project by rememberSaveable(key) { mutableStateOf(existing?.projectId ?: 0L) }
     var worker by rememberSaveable(key) { mutableStateOf(existing?.let { e -> e.workerId?.let { "${e.workerKind}:$it" } }.orEmpty()) }
     var error by rememberSaveable(key) { mutableStateOf<String?>(null) }
+    var titleChecked by rememberSaveable(key) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val saving by vm.saving.collectAsState()
     val saveError by vm.saveError.collectAsState()
@@ -38,7 +40,10 @@ fun EventEditor(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, eventId: 
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TextButton(onClick = onBack) { Text("Volver") }
         Text(if (existing == null) "Añadir evento" else "Editar evento", style = MaterialTheme.typography.headlineSmall)
-        OutlinedTextField(title, { title = it }, label = { Text("Título") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        val titleError = if (titleChecked) eventTitleError(title) else null
+        OutlinedTextField(title, { title = it }, label = { Text("Título *") }, modifier = Modifier.fillMaxWidth(),
+            singleLine = true, isError = titleError != null,
+            supportingText = if (titleError != null) { { Text(titleError) } } else null)
         DateField("Fecha", date, { date = it }, required = true)
         Row { Checkbox(allDay, { allDay = it }); Text("Todo el día", Modifier.padding(12.dp)) }
         if (!allDay) {
@@ -56,13 +61,14 @@ fun EventEditor(state: HomeWorkspaceState, vm: HomeWorkspaceViewModel, eventId: 
         }
         (error ?: saveError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(enabled = !saving, onClick = {
+            titleChecked = true
             error = when {
-                title.isBlank() -> "Escribe un título."
+                eventTitleError(title) != null -> null
                 dateError(date, required = true) != null -> dateError(date, required = true)
                 !allDay && (parseTime(start) == null || parseTime(end) == null || parseTime(end)!! <= parseTime(start)!!) -> "Indica horas válidas y una hora de fin posterior al inicio."
                 else -> null
             }
-            if (error == null) {
+            if (error == null && eventTitleError(title) == null) {
                 val parts = worker.split(":")
                 val value = HomeEvent(key, title.trim(), date, if (allDay) "" else start, if (allDay) "" else end,
                     allDay, notes.trim(), project.takeIf { it != 0L }, parts.firstOrNull().orEmpty(), parts.getOrNull(1)?.toLongOrNull())

@@ -45,7 +45,10 @@ import kotlinx.serialization.json.Json
  * una caída de red nunca bloquea los formularios; al reconectar, el flujo local vuelve a intentarlo.
  * Los documentos se versionan por registro, no como una copia completa de la base de datos.
  */
-enum class HomeSyncStatus { CONNECTING, SYNCED, PENDING, ERROR }
+enum class HomeSyncStatus { CONNECTING, SYNCED, PENDING, ERROR, PERMISSION_DENIED }
+
+private class SyncPermissionFailure(val operation: String, val kind: String) :
+    Exception("Firestore rechazó $operation (tipo=$kind)")
 
 data class HomeSyncConflict(
     val id: String,
@@ -149,10 +152,13 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             callbackFlow {
                 val registration = records.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                     if (error != null) {
+                        remoteCache.value = null
                         launch {
-                            mutableStatus.value = failureStatus(database)
+                            mutableStatus.value = if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED)
+                                HomeSyncStatus.PERMISSION_DENIED else failureStatus(database)
                         }
                         Log.w(TAG, "No se pudo observar la sincronización remota; se reintentará al recuperar conexión", error)
+                        close(error)
                     } else if (snapshot != null && !snapshot.metadata.isFromCache) {
                         mutableStatus.value = HomeSyncStatus.CONNECTING
                         trySend(snapshot.documents.mapNotNull(::readRemote).associateBy { it.documentId })
@@ -163,6 +169,10 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                     }
                 }
                 awaitClose { registration.remove() }
+            }.retryWhen { error, _ ->
+                if (error is CancellationException) return@retryWhen false
+                delay(SYNC_RETRY_MILLIS)
+                true
             }.collect { remoteCache.value = it }
         }
         val conflictListener = launch {
@@ -170,6 +180,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                 val registration = conflicts.addSnapshotListener { snapshot, error ->
                     if (error != null) {
                         Log.w(TAG, "No se pudieron consultar los conflictos", error)
+                        close(error)
                     } else if (snapshot != null) {
                         val pending = snapshot.documents.mapNotNull { document ->
                             if (document.getBoolean("resolved") == true) return@mapNotNull null
@@ -182,14 +193,22 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                     }
                 }
                 awaitClose { registration.remove() }
+            }.retryWhen { error, _ ->
+                if (error is CancellationException) return@retryWhen false
+                delay(SYNC_RETRY_MILLIS)
+                true
             }.collect { mutableConflicts.value = it }
         }
         try {
-            combine(localChanges, remoteCache.filterNotNull()) { _, remote -> remote }.debounce(350).collect { remote ->
+            combine(localChanges, remoteCache) { _, remote -> remote }.debounce(350).collect { remote ->
+                if (remote == null) return@collect
                 try {
                     mutableStatus.value = if (synchronize(database, remote)) HomeSyncStatus.SYNCED else HomeSyncStatus.PENDING
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (error: SyncPermissionFailure) {
+                    mutableStatus.value = HomeSyncStatus.PERMISSION_DENIED
+                    Log.w(TAG, error.message.orEmpty())
                 } catch (error: Exception) {
                     mutableStatus.value = failureStatus(database)
                     // Room conserva los datos y la escucha de Firestore vuelve a emitir al reconectar.
@@ -289,6 +308,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         val remove = mutableListOf<LocalRecord>()
         val acknowledgeDeletions = mutableSetOf<String>()
         var lostCompareAndSet = false
+        var permissionFailure: SyncPermissionFailure? = null
         val keys = (remote.keys + local.keys + baselines.keys + deletionIntents.keys).toSet()
 
         for (key in keys) {
@@ -309,8 +329,11 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                 baselines.remove(key)
                 continue
             }
+            var operation = "comparación"
+            try {
             when {
                 cloud == null && device != null && decision == HomeSyncAction.UPLOAD_LOCAL -> {
+                    operation = "crear registro"
                     // Nunca estuvo en nube, o la última modificación local debe publicarse.
                     val written = writeIfRevision(device, expectedRevision = 0L)
                     if (written != null) {
@@ -331,6 +354,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                         import += cloud
                         baselines[key] = Baseline(cloud.hash, cloud.revision)
                     } else if (decision == HomeSyncAction.DELETE_REMOTE && baseline != null && baseline.revision == cloud.revision) {
+                        operation = "confirmar eliminación"
                         val deleted = writeTombstoneIfRevision(cloud, baseline.revision)
                         if (deleted != null) {
                             baselines[key] = Baseline(TOMBSTONE_HASH, deleted.revision)
@@ -338,6 +362,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                             acknowledgeDeletions += key
                         } else lostCompareAndSet = true
                     } else if (decision == HomeSyncAction.KEEP_BOTH_AS_CONFLICT) {
+                        operation = "archivar conflicto"
                         // Preserve the local deletion request as a resolvable conflict if cloud moved.
                         archiveConflict(key, requireNotNull(deletion).toLocalRecord(), cloud.revision)
                         import += cloud
@@ -346,6 +371,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                     }
                 }
                 cloud != null && device != null && cloud.deleted && decision == HomeSyncAction.REMOVE_LOCAL -> {
+                    operation = "archivar conflicto"
                     if (device.hash != baseline?.hash) archiveConflict(key, device, cloud.revision)
                     remove += device
                     baselines[key] = Baseline(TOMBSTONE_HASH, cloud.revision)
@@ -358,6 +384,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                     if (deletion != null) acknowledgeDeletions += key
                     when {
                         decision == HomeSyncAction.UPLOAD_LOCAL -> {
+                            operation = "actualizar registro"
                             val written = writeIfRevision(device, cloud.revision)
                             if (written != null) {
                                 baselines[key] = Baseline(device.hash, written.revision)
@@ -369,6 +396,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                             baselines[key] = Baseline(cloud.hash, cloud.revision)
                         }
                         decision == HomeSyncAction.KEEP_BOTH_AS_CONFLICT -> {
+                            operation = "archivar conflicto"
                             // Conflicto simultáneo: conservar una copia privada antes de aplicar
                             // la versión aceptada por Firestore. No se descarta silenciosamente.
                             archiveConflict(key, device, cloud.revision)
@@ -378,6 +406,14 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
                         else -> lostCompareAndSet = true
                     }
                 }
+            }
+            } catch (error: FirebaseFirestoreException) {
+                if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+                // Keep this record and its baseline intact; other records can still be reconciled.
+                val kind = device?.kind ?: cloud?.kind ?: deletion?.kind ?: "unknown"
+                acknowledgeDeletions.remove(key)
+                permissionFailure = SyncPermissionFailure(operation, kind)
+                Log.w(TAG, "Firestore denegó $operation: tipo=$kind referencia=${sha256(key).take(10)}")
             }
         }
         if (import.isNotEmpty() || remove.isNotEmpty()) {
@@ -420,7 +456,12 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
         // Publish minimal form references after Room has reconciled remote records. This prevents
         // a newly installed, initially empty device from removing references before import.
         if (shouldSyncQuickReferences(BuildConfig.DEBUG, BuildConfig.AUTH_EMULATOR_HOST)) {
-            syncQuickSupplierReferences(dao)
+            try {
+                syncQuickSupplierReferences(dao)
+            } catch (error: FirebaseFirestoreException) {
+                if (error.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw error
+                permissionFailure = SyncPermissionFailure("las referencias de proveedores", "supplierReference")
+            }
         }
         // Trade and unit catalogs remain emulator-only: Release publishes only supplier names
         // required by the material form, never a broader set of local catalog values.
@@ -428,6 +469,7 @@ class HomeCloudSync(context: Context, private val localCompanyId: Long, private 
             syncQuickCatalogReferences(dao)
         }
         writeBaselines(baselines)
+        permissionFailure?.let { throw it }
         if (lostCompareAndSet) return@withLock false
         val latestLocalHashes = loadLocal(dao).associate { it.documentId to it.hash }
         val latestPendingDeletions = dao.pendingSyncDeletions().mapTo(mutableSetOf()) { it.documentId }

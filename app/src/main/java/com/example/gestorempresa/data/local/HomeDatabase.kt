@@ -81,7 +81,10 @@ data class HomeSyncDeletionEntity(
 interface HomeDao {
     @Query("SELECT * FROM home_events ORDER BY date, startTime, id") fun events(): Flow<List<HomeEvent>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun putSyncedEvent(value: HomeEvent)
-    suspend fun saveEvent(value: HomeEvent) = putSyncedEvent(value.withCloudId())
+    suspend fun saveEvent(value: HomeEvent) {
+        require(eventTitleError(value.title) == null) { "Introduce el título del evento" }
+        putSyncedEvent(value.copy(title = value.title.trim()).withCloudId())
+    }
     @Query("SELECT * FROM home_events WHERE id = :id") suspend fun eventOnce(id: Long): HomeEvent?
     @Query("DELETE FROM home_events WHERE id = :id") suspend fun removeSyncedEvent(id: Long)
     @Transaction suspend fun deleteEvent(id: Long) {
