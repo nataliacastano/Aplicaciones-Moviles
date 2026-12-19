@@ -28,6 +28,21 @@ private fun createSchemaTable(db: android.database.sqlite.SQLiteDatabase, table:
 @Config(sdk = [28])
 @SQLiteMode(SQLiteMode.Mode.NATIVE)
 class HomeDatabaseTest {
+    @Test fun eventTitleIsRequiredForCreateAndEditWithoutChangingExistingRows() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dao = HomeDatabase.forCompany(context, 900131L).homeDao()
+        assertEquals("Introduce el título del evento", eventTitleError(""))
+        assertEquals("Introduce el título del evento", eventTitleError("   "))
+        for (title in listOf("", "   ")) {
+            try { dao.saveEvent(HomeEvent(title = title, date = "2027-01-12")); fail("Se aceptó un título vacío") }
+            catch (_: IllegalArgumentException) { }
+        }
+        dao.saveEvent(HomeEvent(title = "Reunión con cliente TEST", date = "2027-01-12"))
+        val saved = dao.events().first().single()
+        try { dao.saveEvent(saved.copy(title = " ")); fail("Se aceptó una edición vacía") }
+        catch (_: IllegalArgumentException) { }
+        assertEquals("Reunión con cliente TEST", dao.events().first().single().title)
+    }
     @Test fun migratesSeventeenToEighteenPreservingExistingRecordsAndEvents() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "home_empresa_900130.db"

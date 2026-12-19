@@ -18,3 +18,7 @@ data class HomeEvent(
     val workerKind: String = "",
     val workerId: Long? = null
 )
+
+/** Shared by the editor and persistence; existing historical rows are left untouched. */
+fun eventTitleError(title: String): String? =
+    if (title.isBlank()) "Introduce el título del evento" else null

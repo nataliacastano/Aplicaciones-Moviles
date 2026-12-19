@@ -111,6 +111,8 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
     var filtersBeforeProject by remember(companyId) { mutableStateOf<MovementFilterState?>(null) }
     val categoryStore = rememberMovementCategoryStore(companyId)
     var projectSectionProjectId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
+    val projectFinanceScroll = androidx.compose.runtime.key(companyId, projectSectionProjectId) { androidx.compose.foundation.rememberScrollState() }
+    val movementListScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var projectSectionReturnDetail by rememberSaveable(companyId, saver = CatalogSelectionSaver) { mutableStateOf<CatalogSelection?>(null) }
     var mapReturnDetail by rememberSaveable(companyId, saver = CatalogSelectionSaver) { mutableStateOf<CatalogSelection?>(null) }
     var editingMovementId by rememberSaveable(companyId) { mutableStateOf<Long?>(null) }
@@ -191,7 +193,11 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         if (destination == "movement") {
             val returnDetail = movementReturnDetail
             movementReturnDetail = null; movementInitialProjectId = null; movementInitialIncome = null; editingMovementId = null
-            if (previousDestinations.lastOrNull() == "project-finance" && projectSectionProjectId != null) {
+            if (previousDestinations.lastOrNull() == "movement-detail") {
+                destination = previousDestinations.removeAt(previousDestinations.lastIndex)
+                return
+            }
+            if (returnsToProjectFinance(previousDestinations.lastOrNull(), projectSectionProjectId)) {
                 destination = previousDestinations.removeAt(previousDestinations.lastIndex)
                 return
             }
@@ -203,6 +209,14 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         }
         if (destination == "movement-detail" && selectedDetail == null) movementDetailId = null
         if (destination == "movements" && selectedDetail == null) {
+            // Return to the economic screen first; its project context and filters remain active.
+            if (returnsToProjectFinance(previousDestinations.lastOrNull(), projectSectionProjectId)) {
+                destination = previousDestinations.removeAt(previousDestinations.lastIndex)
+                movementsReturnDetail = null
+                filtersBeforeProject?.let { workspace.movementFilters.value = it }
+                filtersBeforeProject = null
+                return
+            }
             val returnDetail = movementsReturnDetail
             movementsReturnDetail = null
             // Al salir de los movimientos de un proyecto se recuperan los filtros que había antes.
@@ -348,11 +362,21 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
         ) {
             Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 Column {
-                    if (syncStatus == HomeSyncStatus.PENDING && syncUid != null) {
+                    if (syncStatus == HomeSyncStatus.CONNECTING && syncUid != null) {
+                        Text("Comprobando sincronización…", modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (syncStatus == HomeSyncStatus.PENDING && syncUid != null) {
                         Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
                             Text("Hay cambios guardados en este móvil pendientes de sincronizar.",
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    } else if (syncStatus == HomeSyncStatus.PERMISSION_DENIED && syncUid != null) {
+                        Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                            Text("Firebase rechazó parte de la sincronización por permisos. Los cambios siguen guardados en este móvil y se reintentarán.",
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
                                 style = MaterialTheme.typography.bodySmall)
                         }
                     } else if (syncStatus == HomeSyncStatus.ERROR && syncUid != null) {
@@ -546,7 +570,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                     destination = it.kind.name
                                     scheduleReturnDetail = null
                                 })
-                            destination == "project-finance" && projectSectionProjectId != null -> Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                            destination == "project-finance" && projectSectionProjectId != null -> Column(Modifier.verticalScroll(projectFinanceScroll)) {
                                 TextButton(onClick = { goBack() }) { Text("Volver a la ficha") }
                                 if (BuildConfig.QUICK_REGISTRATION_ENABLED || BuildConfig.DEBUG) TextButton(onClick = { openQuickRegistration() }) { Text("Abrir Registro rápido web") }
                                 com.example.gestorempresa.ui.advanced.ProjectFinanceCard(projectSectionProjectId!!, state, workspace, onHistory = { kind, group ->
@@ -597,7 +621,7 @@ fun HomeListsContent(session: SesionUsuario, modifier: Modifier = Modifier,
                                     openQuickRegistration()
                                 })
                             activity -> ModuleActivityScreen(destination, state, workspace, obligationKind, { goBack() }, ::navigate, warnDays = warnDays)
-                            destination == "movements" -> MovementsScreen(workspace, state, categoryStore,
+                            destination == "movements" -> MovementsScreen(workspace, state, categoryStore, listState = movementListScroll,
                                 onNew = {
                                     editingMovementId = null
                                     movementInitialIncome = when (workspace.movementFilters.value.kind) { "Ingresos" -> true; "Gastos" -> false; else -> null }

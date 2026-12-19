@@ -91,6 +91,7 @@ private suspend fun shareExport(context: Context, fileName: String, mime: String
  */
 @Composable
 fun MovementsScreen(vm: HomeWorkspaceViewModel, state: HomeWorkspaceState, categoryStore: MovementCategoryStore,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     onNew: () -> Unit, onOpen: (Long) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -132,7 +133,7 @@ fun MovementsScreen(vm: HomeWorkspaceViewModel, state: HomeWorkspaceState, categ
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader("Movimientos", onBack = onBack)
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp)) {
+        LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 104.dp)) {
             item {
                 Button(onClick = onNew, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Icon(Icons.Filled.Add, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Nuevo movimiento")

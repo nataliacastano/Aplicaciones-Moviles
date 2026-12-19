@@ -24,7 +24,7 @@ Los datos antiguos de dos móviles que se editaron por separado antes de instala
 
 La activación de Cloud Storage está descartada por la decisión de costes documentada en el README. No se debe crear el bucket, activar Blaze ni desplegar `storage.rules` sin que el equipo cambie explícitamente esa decisión.
 
-El proyecto ya usa Firebase Auth y Firestore, pero sus reglas publicadas solo cubren `authProfiles`. Para que la sincronización y la restauración de conflictos funcionen hay que publicar el `firestore.rules` actualizado de esta rama en el mismo proyecto Firebase. Hasta entonces, el servidor rechazará `companyData` por las reglas actuales y la aplicación conservará los cambios en el dispositivo mostrando que la sincronización está pendiente.
+El proyecto usa Firebase Auth y Firestore. Las reglas publicadas permiten la sincronización de companyData, incluidos los eventos tras la actualización del 19 de diciembre de 2026. Las reglas candidatas se conservan en firestore.rules. No publiques cambios sin autorización del equipo.
 
 Tras publicar las reglas, instala la misma versión de la app en ambos móviles e inicia sesión con la misma cuenta. La sincronización empieza al entrar en la aplicación autenticada: los registros existentes del teléfono conectado se suben y el segundo dispositivo los descarga en su base local.
 

@@ -36,8 +36,7 @@ Si se abre la web sin enlace, sigue disponible **Tengo un código / Introducir c
 - Se admite **una sesión activa por empresa** y un máximo de **200 altas por sesión**. El administrador puede revocar el acceso desde Android.
 - La web permite introducir **empleados, subcontratados, proveedores, materiales, servicios y proyectos**. No puede consultar ni modificar registros existentes, movimientos económicos, adjuntos ni datos privados de la empresa.
 - Las altas web quedan **pendientes de revisión**: no se incorporan automáticamente a Room.
-- La prueba real ya confirmó que un servicio ficticio enviado desde el ordenador llegó automáticamente a la bandeja del Vivo. **Sigue pendiente confirmar su importación en Room y completar la prueba integral de las seis categorías, revocación y nuevas invitaciones.**
-
+- El 19 de diciembre de 2026 se generó una invitación en el Vivo, se solicitó acceso desde la web pública, se confirmó en Android y se envió un único servicio ficticio. Se revisó y guardó, se comprobó su ficha en Inicio y la bandeja quedó vacía. Esta prueba cubre un servicio.
 ### Desarrollo y publicación de la web
 
 El código está en `tools/quick-registration-poc/web/`, la comprobación previa en `tools/quick-registration-poc/verify-hosting-config.mjs` y la configuración de Hosting en `firebase.json`. Las reglas de acceso están en `firestore.rules`. Para validar la configuración web sin publicar:
@@ -117,10 +116,10 @@ La decisión solo debe revisarse si el equipo acepta expresamente el plan y sus 
 
 ## Estado de verificación
 
-- **Hosting de producción:** web actualizada y accesible en `https://gestor-empresa-74d8b.web.app`; la versión pública reconoce enlaces de invitación y limpia el fragmento de la URL.
-- **Pruebas web:** 37/37 superadas; comprobación previa de Hosting correcta.
-- **Reglas Firestore en entorno aislado:** 44/44 pruebas del protocolo de Registro rápido y 8/8 de regresión; también se ejecutaron 27/27 pruebas del protocolo anterior.
-- **Android:** `assembleDebug` y la verificación de aislamiento de variantes Firebase superadas en la última comprobación comunicada. En la última ejecución completa de pruebas unitarias, **128/136 pasaron y 8 fallaron con `SQLiteCantOpenDatabaseException (SQLITE_CANTOPEN)` en Robolectric**; quedan por investigar, no se consideran superadas.
-- **Prueba real parcial:** un servicio ficticio creado en la web llegó a la bandeja del Vivo como *Pendiente*, sin recargar la pantalla. Falta confirmar **Revisar y guardar**, su persistencia en Room, la ausencia de duplicados y el recorrido completo con invitación nueva.
+- **Hosting:** la web pública reconoce las invitaciones y permite solicitar acceso.
+- **Android:** 207 pruebas unitarias y 24 instrumentadas superadas en la última batería comunicada. Versión 1.1, código 2, Room 18.
+- **Firestore:** seis pruebas de regresión superadas con las reglas candidatas y con la copia de las reglas publicadas en un emulador aislado. La prueba completa del protocolo B quedó bloqueada por un tiempo de espera del emulador.
+- **Sincronización:** se verificó la recepción de un evento tras permitir su tipo en las reglas publicadas. El aviso de permisos desapareció en el Vivo.
+- **Registro rápido:** prueba real de un servicio ficticio desde la web hasta su ficha en Android, con revisión previa.
 
-Consulta [`docs/FINALIZACION_AUDITORIA.md`](docs/FINALIZACION_AUDITORIA.md) y [`docs/FASE3_REGISTRO_RAPIDO.md`](docs/FASE3_REGISTRO_RAPIDO.md) para el detalle técnico. Los informes pueden reflejar fases anteriores; este apartado resume el estado de las últimas comprobaciones comunicadas.
+Consulta [la auditoría](docs/FINALIZACION_AUDITORIA.md), [la guía de Registro rápido](docs/FASE3_REGISTRO_RAPIDO.md) y [las ampliaciones futuras](docs/FUTURAS_AMPLIACIONES.md).
