@@ -78,6 +78,7 @@ fun WorkerPhotoHeader(workerKind: String, workerId: Long, photoPath: String?, in
                 Text(if (flow.busy) "Preparando…" else if (photoPath == null) "📷 Añadir foto" else "📷 Cambiar foto")
             }
             if (availability != null && availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability), style = MaterialTheme.typography.bodySmall)
+            if (photoPath != null) TextButton(enabled = !saving, onClick = { removeConfirmed = true }) { Text("Quitar foto") }
             if (photoPath != null && availability == AttachmentAvailability.LOCAL) androidx.compose.material3.TextButton(onClick = { adjustingExisting = true }) { Text("Editar encuadre") }
             Text("Cámara o galería, con ajuste del encuadre.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -140,7 +141,7 @@ fun PhotosCard(ownerKind: String, ownerId: Long, attachments: List<HomeAttachmen
                 items(photos, key = { it.id }) { photo ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val availability = attachmentAvailability(photo.path, storage.folder)
-                        LocalImage(photo.path.takeIf { availability == AttachmentAvailability.LOCAL }, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320) { viewingPhoto = photo.id }
+                        LocalImage(photo.path.takeIf { availability == AttachmentAvailability.LOCAL }, photo.name, Modifier.size(112.dp).clip(RoundedCornerShape(12.dp)), maxSide = 320, onClick = { viewingPhoto = photo.id })
                         if (availability != AttachmentAvailability.LOCAL) Text(attachmentAvailabilityLabel(availability), style = MaterialTheme.typography.labelSmall)
                         Text(if (photo.category == "PORTADA") "Portada · ${photo.createdAt}" else photo.createdAt,
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

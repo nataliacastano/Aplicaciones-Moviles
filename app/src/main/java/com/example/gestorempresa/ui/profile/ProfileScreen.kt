@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -159,9 +160,9 @@ fun ProfileContent(
 private fun CabeceraPerfil(perfil: PerfilAdministrador, guardando: Boolean, onElegirFoto: () -> Unit, onQuitarFoto: () -> Unit, onEditarFoto: () -> Unit) {
     var viewing by androidx.compose.runtime.remember(perfil.fotoRuta) { androidx.compose.runtime.mutableStateOf(false) }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ProfileAvatar(perfil.fotoRuta, perfil.iniciales)
+        Box(Modifier.clickable(enabled = perfil.fotoRuta != null) { viewing = true }) { ProfileAvatar(perfil.fotoRuta, perfil.iniciales) }
         if (perfil.fotoRuta != null) androidx.compose.material3.TextButton(onClick = { viewing = true }) { Text("Ver fotografía") }
-        androidx.compose.material3.TextButton(onClick = onElegirFoto, enabled = !guardando) { Text("Cambiar foto") }
+        androidx.compose.material3.TextButton(onClick = onElegirFoto, enabled = !guardando) { Text(if (perfil.fotoRuta == null) "Añadir foto" else "Cambiar foto") }
         Text(perfil.nombreCompleto, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 8.dp))
         Text(
             listOf(perfil.cargo, perfil.empresa.nombre).filter { it.isNotBlank() }.joinToString(" · "),

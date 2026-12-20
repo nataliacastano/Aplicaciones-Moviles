@@ -101,7 +101,8 @@ object DueDateNotifications {
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_notification_due)
+            .setSmallIcon(R.drawable.ic_gestipro_notification)
+            .setLargeIcon(android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.ic_launcher_art))
             .setContentTitle(title)
             .setContentText(items.first().let { "${it.date} · ${it.title}" })
             .setStyle(style)
@@ -109,7 +110,7 @@ object DueDateNotifications {
             .setAutoCancel(true)
             // En la pantalla de bloqueo no se muestran nombres ni documentos (datos personales).
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_notification_due)
+            .setPublicVersion(NotificationCompat.Builder(context, CHANNEL_ID).setSmallIcon(R.drawable.ic_gestipro_notification)
                 .setContentTitle("Vencimientos pendientes").setContentText("Desbloquea el móvil para ver los detalles").build())
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
